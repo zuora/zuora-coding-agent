@@ -2,10 +2,10 @@
   "errors": {
     "cases": [
       {
-        "migration_note": "v2 returns 404 when no versions exist; the public route returns an empty data array instead. Update error handling to check for an empty array rather than a 404 status code for this case.",
-        "public_oq": "an empty data array is returned when no versions match the filter; when a subscription with no versions is queried the result is an empty data array, not a 404",
+        "migration_note": "Neither v2 nor the public route treats zero results as an error; no error handling change is needed for this situation on list operations.",
+        "public_oq": "An empty data array is returned when no records match; this is not documented as a 404",
         "situation": "not_found",
-        "v2": "404 type=not_found, code=resource_not_found, parameter=id when the subscription_id matches no subscription record or the subscription has no versions"
+        "v2": "An empty list is returned when no subscriptions match the filter; no 404 is raised for a list operation"
       },
       {
         "migration_note": "v2 returns a structured errors array; the Object Query route returns 400 with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}; update error parsing to use the new body shape.",
@@ -20,10 +20,10 @@
         "v2": "400, type bad_request, errors[0].parameter page_size; raised by request-schema validation when page_size is outside 1-99 or the cursor is malformed"
       },
       {
-        "migration_note": "Both v2 and the public route treat non-32-hex values as subscription numbers. Expect an empty data array if the value matches neither a record ID nor a subscription number.",
-        "public_oq": "not documented; a non-32-hex value in filter[]=name.EQ:<value> is passed through; if no record matches the result is an empty data array",
+        "migration_note": "Both v2 and the public route pass identifier filter values through without validation. Validate identifier formats before making requests to avoid unexpected empty results.",
+        "public_oq": "not documented; malformed identifier values in filter[] are passed through and may result in an empty data array",
         "situation": "malformed_identifier",
-        "v2": "A non-32-hex subscription_id is treated as a subscription number and routed to a name lookup for the versions query, not rejected; no 400 is returned for a malformed identifier"
+        "v2": "Filter values that are expected to be record IDs but do not match the 32-hex format are passed to the upstream query as-is; no 400 is returned for malformed identifier values in filters"
       },
       {
         "migration_note": "Update error detection to check HTTP status code. A missing token returns 400, an invalid token returns 401, and a token without the required scope returns 403.",
@@ -47,7 +47,7 @@
       "retry_signal": "retryable flag in the response body; always false for Object Query errors"
     }
   },
-  "id": "subscriptions.versions",
+  "id": "subscriptions.list",
   "request": [
     {
       "disposition": "confirmed",
@@ -55,17 +55,7 @@
         "in": "query",
         "param": "filter[]",
         "step": "s1",
-        "transform": "If the value is a 32-character hexadecimal string, filter with id.EQ:<value>; otherwise filter with name.EQ:<value>; combine with any supplied filters"
-      },
-      "v2": "subscription_id (path)"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "in": "query",
-        "param": "filter[]",
-        "step": "s1",
-        "transform": "Translate v2 filter keys to the public OQ field names as documented in the filter and sort translation reference, section subscriptions-versions. Key mapping: id→Id, account_id→AccountId, contract_effective→ContractEffectiveDate, invoice_owner_account_id→InvoiceOwnerId, updated_time→UpdatedDate, subscription_number→Name, state→Status, start_date→TermStartDate, latest_version→IsLatestVersion, version→Version, end_date→TermEndDate. Field names are case-insensitive. Translate state enum values: draft→Draft, pending_activation→Pending Activation, pending_acceptance→Pending Acceptance, active→Active, expired→Expired, canceled→Cancelled, paused→Suspended. Identifier fields (id, account_id, invoice_owner_account_id) accept 32-character hexadecimal record IDs. Date fields (contract_effective, start_date, end_date) use YYYY-MM-DD. Timestamp fields (updated_time) use ISO 8601 format."
+        "transform": "Translate v2 filter keys to the public OQ field names as documented in the filter and sort translation reference, section subscriptions-list. Key mapping: id→Id, account_id→AccountId, contract_effective→ContractEffectiveDate, invoice_owner_account_id→InvoiceOwnerId, updated_time→UpdatedDate, subscription_number→Name, state→Status, start_date→TermStartDate, latest_version→IsLatestVersion, version→Version, end_date→TermEndDate. Field names are case-insensitive. Translate state enum values: draft→Draft, pending_activation→Pending Activation, pending_acceptance→Pending Acceptance, active→Active, expired→Expired, canceled→Cancelled, paused→Suspended. Identifier fields (id, account_id, invoice_owner_account_id) accept 32-character hexadecimal record IDs. Date fields (contract_effective, start_date, end_date) use YYYY-MM-DD. Timestamp fields (updated_time) use ISO 8601 format."
       },
       "v2": "filter[]"
     },
@@ -75,7 +65,7 @@
         "in": "query",
         "param": "sort[]",
         "step": "s1",
-        "transform": "Translate the v2 sort key to the public OQ field name using the same key mapping table as filter[] (see the filter and sort translation reference, section subscriptions-versions). Pass exactly one sort[] value; the value is the public field name followed by .asc or .desc. Default sort when no sort[] is supplied: version.desc. Field names are case-insensitive."
+        "transform": "Translate the v2 sort key to the public OQ field name using the same key mapping table as filter[] (see the filter and sort translation reference, section subscriptions-list). Pass exactly one sort[] value; the value is the public field name followed by .asc or .desc. Field names are case-insensitive."
       },
       "v2": "sort[]"
     },
@@ -85,21 +75,31 @@
         "in": "query",
         "param": "pageSize",
         "step": "s1",
-        "transform": "Rename page_size to pageSize. The public pageSize parameter accepts 1 to 99 (default 10), the same range as v2 page_size. A value from 1 to 99 is passed through unchanged; a literal outside 1 to 99 is clamped to the nearest bound in the migrated code (the public route rejects it with HTTP 400, as v2 does) and the change is reported. Pass the nextPage value returned by the previous page unchanged as the cursor query parameter; only use cursors issued by this operation; an absent or null nextPage means there is no further page."
+        "transform": "Rename page_size to pageSize. The public pageSize parameter accepts 1 to 99 (default 10), the same range as v2 page_size. A value from 1 to 99 is passed through unchanged; a literal outside 1 to 99 is clamped to the nearest bound in the migrated code (the public route rejects it with HTTP 400, as v2 does) and the change is reported."
       },
-      "v2": "page_size / cursor"
+      "v2": "page_size"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "in": "query",
+        "param": "cursor",
+        "step": "s1",
+        "transform": "Pass the nextPage value returned by the previous page of this operation unchanged; only use cursors issued by this operation; absent or null nextPage means there is no further page"
+      },
+      "v2": "cursor"
     },
     {
       "disposition": "limitation",
       "limitation": {
         "kind": "paging_not_controllable",
-        "note": "The public API does not let you control paging for this part of the response. When rateplans or other array expansions are requested, the public API returns only the first page of related records with no per-parent page size or cursor control. For per-parent paging of rate plans, use the rate plans list operation (GET /object-query/rate-plans) with a filter on the subscription identifier to retrieve those related records independently. No vetted GraphQL example is available."
+        "note": "The public API does not let you control paging for this part of the response. When invoiceitems or another array expansion is requested, the public API returns only the first page of related records with no per-parent page size or cursor control. Rate plans are not requested as an expand on this card: they are read with GET /object-query/rate-plans and a filter on the subscription id, which is step s3. For per-parent paging of invoice items use GET /object-query/invoice-items with a filter on the subscription id. No vetted GraphQL example is available."
       },
       "target": {
         "in": "query",
         "param": "expand[]",
         "step": "s1",
-        "transform": "Translate expanded v2 relation names to the documented public REST expand[] values for /object-query/subscriptions (case-insensitive): subscription_plans → rateplans; bill_to → billtocontact. account, invoice_owner_account, and actions have no public REST expand for the versions endpoint (GraphQL-only; no vetted GraphQL example): do not pass these as expand[] values; see limitations. prepaid_balance and prepaid_balances are not expand values: prepaid balances are a separate resource (GET /object-query/prepaid-balances); see step s2. Per-parent paging of array results (rateplans) is not controllable via public REST."
+        "transform": "Translate expanded v2 relation names to the documented public REST expand[] values for /object-query/subscriptions (case-insensitive): account → account; invoice_owner_account → invoiceowner; bill_to → billtocontact; sold_to → soldtocontact; invoice_items → invoiceitems. subscription_plans, subscription_plans.plan, subscription_plans.plan.product and subscription_plans.subscription_items are not expand values on this call: the rate plans are read in step s3 (rate plan charges and their tiers as expand[]=rateplancharges and rateplancharges.rateplanchargetiers on that call) and the product rate plans in step s4 (expand[]=product for the product); do not send them as expand[] here. prepaid_balance and prepaid_balances are not expand values: prepaid balances are a separate resource (GET /object-query/prepaid-balances); see step s2. Per-parent paging of the invoice items array is not controllable via public REST."
       },
       "v2": "expand[]"
     },
@@ -113,7 +113,7 @@
         "in": "query",
         "param": "fields[]",
         "step": "s1",
-        "transform": "Translate requested v2 field names to public Object Query field names as described in the filter and sort translation reference, section subscriptions-versions. Use subscription.fields[] or subscriptions.fields[] for the root object; use rateplans.fields[] for expanded rate plans (subscription_plans.fields[] is silently ignored and the full record is returned); use account.fields[] for the expanded account. Output field order is not preserved."
+        "transform": "Translate requested v2 field names to public Object Query field names as described in the filter and sort translation reference, section subscriptions-list. Use subscription.fields[] or subscriptions.fields[] for the root object; to narrow the rate plans, send fields[] on the GET /object-query/rate-plans call of step s3 (subscription_plans.fields[] has no effect on the root call); use account.fields[] for the expanded account. Output field order is not preserved."
       },
       "v2": "<object>.fields[] (subscription.fields[], subscription_plans.fields[], account.fields[], ...)"
     }
@@ -162,6 +162,50 @@
       },
       "v2": "version",
       "v2_type": "integer"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "data[].accountId",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "account_id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "data[].account",
+        "public_type": "object",
+        "step": "s1",
+        "transform": "Adapt the expanded related object into the mapped v2 shape; request expand[]=account to populate this field"
+      },
+      "v2": "account",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "data[].invoiceOwnerId",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "invoice_owner_account_id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "data[].invoiceOwner",
+        "public_type": "object",
+        "step": "s1",
+        "transform": "Adapt the expanded related object into the mapped v2 shape; request expand[]=invoiceowner to populate this field"
+      },
+      "v2": "invoice_owner_account",
+      "v2_type": "object"
     },
     {
       "disposition": "confirmed",
@@ -307,6 +351,51 @@
       "v2_type": "string"
     },
     {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The public API has no per-parent page size or cursor for rate plans, so the rate plans come from a separate call that is read to the last page. v2 returned one page of subscription plans with an independent next_page cursor. Call GET /object-query/rate-plans with a subscriptionid filter and read every page; the result has no next_page. If you only need some rate plans, add a filter or fields[] to that call. No vetted GraphQL example is available."
+      },
+      "target": {
+        "field": "data",
+        "public_type": "array",
+        "step": "s3",
+        "transform": "Only when the caller asked for subscription_plans. Call GET /object-query/rate-plans with filter subscriptionid.IN:[<id of every subscription in the result from step s1>] and read every page. Adapt each rate plan into the v2 shape of one plan on the subscription: id, name, plan_id from productRatePlanId, subscription_id, subscription_plan_number from subscriptionRatePlanNumber, the audit fields and the custom fields. Return them as the data list. When the caller also asked for subscription_plans.subscription_items, send expand[]=rateplancharges (and rateplancharges.rateplanchargetiers for tiers) on this call and adapt the charges as the subscription items"
+      },
+      "v2": "subscription_plans",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The product rate plan is not a nested expand on a subscription. It needs its own lookup after the rate plans are read, and a rate plan used by several subscription plans is fetched once. Read the rate plans, collect their productRatePlanId values, remove duplicates and look them up with GET /object-query/product-rate-plans using an id filter. No vetted GraphQL example is available."
+      },
+      "target": {
+        "field": "data",
+        "public_type": "array",
+        "step": "s4",
+        "transform": "Only when the caller asked for subscription_plans.plan. Collect productRatePlanId from every rate plan read in step s3, remove duplicates, then call GET /object-query/product-rate-plans with filter id.IN:[...] in batches of 50, reading every page. Attach to each subscription plan the product rate plan whose id equals its productRatePlanId; null when none matches"
+      },
+      "v2": "subscription_plans[].plan",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The product comes from the product rate plan lookup with expand[]=product, not from the subscription call, and the public expand cannot be narrowed to chosen product fields. Send expand[]=product on the GET /object-query/product-rate-plans call of step s4 and keep only the product fields you need. No vetted GraphQL example is available."
+      },
+      "target": {
+        "field": "data[].product",
+        "public_type": "object",
+        "step": "s4",
+        "transform": "Only when the caller asked for subscription_plans.plan.product. In the step s4 call also send expand[]=product, and attach the returned product to the plan as its product: id, name, description and the custom fields (the properties whose names end in __c). The expand returns the whole product, so select the product fields the caller asked for in your code"
+      },
+      "v2": "subscription_plans[].plan.product",
+      "v2_type": "object"
+    },
+    {
       "disposition": "confirmed",
       "target": {
         "field": "data[].updatedById",
@@ -424,7 +513,7 @@
       "disposition": "limitation",
       "limitation": {
         "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. The soldToContact expansion is not supported on the subscription versions endpoint. The subscription version record carries sold_to_id (the contact ID); the full contact object must be fetched separately. Additionally, the public contact object does not provide all 20 keys that v2 builds from the contact adapter, including audit fields (created_by_id, updated_by_id, created_time, updated_time) and other behavioral differences such as null custom-field handling and other_phone_type enum mapping. Fetch the sold-to contact by passing the sold_to_id value as the key to the public contact lookup operation (GET /object-query/contacts/{key}). The returned contact fields will differ from the full v2 contact shape. No vetted GraphQL example is available."
+        "note": "The public API behaves differently from v2 here. v1 REST contacts lack the audit fields created_by_id, updated_by_id, created_time, and updated_time. Object Query contacts include those audit fields. The remaining differences between the Object Query contact shape and the full v2 contact output are: v2's null custom-field handling, the other_phone_type enum mapping, and per-field projection semantics. Use the public contact fields available in the Object Query REST expansion for standard contact data. No vetted GraphQL example is available."
       },
       "target": {
         "field": "data[].soldToContact",
@@ -454,13 +543,13 @@
       "disposition": "limitation",
       "limitation": {
         "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. Prepaid balances are not an expand[] value on the public subscription endpoint. They are a separate public resource available at GET /object-query/prepaid-balances (requires the prepaid feature). v2 read these through a secondary lookup using the subscription's originalId field. v1 REST does not expose a prepaid balance API. Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId is the subscription version's originalId field from step s1. When only the singular prepaid_balance shape is needed, adapt the returned rows into the flat validity-period-plus-transactions format. No vetted GraphQL example is available."
+        "note": "The public API behaves differently from v2 here. Prepaid balances are not an expand[] value on the public subscription endpoint. They are a separate public resource available at GET /object-query/prepaid-balances (requires the prepaid feature). v2 read these through a secondary lookup using the subscription's originalId field. v1 REST does not expose a prepaid balance API. Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId is the subscription's originalId field from step s1. When only the singular prepaid_balance shape is needed, adapt the returned rows into the flat validity-period-plus-transactions format. No vetted GraphQL example is available."
       },
       "target": {
         "field": "data",
         "public_type": "array",
         "step": "s2",
-        "transform": "Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId comes from the subscription version's originalId field (step s1). Adapt each returned row into the flat singular prepaid_balance shape (validity-period fields with transactions). This step requires the prepaid feature to be enabled on the tenant. Paginate this collection independently using the nextPage cursor returned by the prepaid-balances operation."
+        "transform": "Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId comes from the subscription's originalId field (step s1). Adapt each returned row into the flat singular prepaid_balance shape (validity-period fields with transactions). This step requires the prepaid feature to be enabled on the tenant. Paginate this collection independently using the nextPage cursor returned by the prepaid-balances operation."
       },
       "v2": "prepaid_balance",
       "v2_type": "array"
@@ -469,13 +558,13 @@
       "disposition": "limitation",
       "limitation": {
         "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. Prepaid balances are not an expand[] value on the public subscription endpoint. They are a separate public resource available at GET /object-query/prepaid-balances (requires the prepaid feature). v2 read these through a secondary lookup using the subscription's originalId field. v1 REST does not expose a prepaid balance API. Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId is the subscription version's originalId field from step s1. Adapt each returned row into the plural prepaid_balances shape (validity_periods array with transactions). No vetted GraphQL example is available."
+        "note": "The public API behaves differently from v2 here. Prepaid balances are not an expand[] value on the public subscription endpoint. They are a separate public resource available at GET /object-query/prepaid-balances (requires the prepaid feature). v2 read these through a secondary lookup using the subscription's originalId field. v1 REST does not expose a prepaid balance API. Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId is the subscription's originalId field from step s1. Adapt each returned row into the plural prepaid_balances shape (validity_periods array with transactions). No vetted GraphQL example is available."
       },
       "target": {
         "field": "data",
         "public_type": "array",
         "step": "s2",
-        "transform": "Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId comes from the subscription version's originalId field (step s1). Adapt each returned row into the plural prepaid_balances shape (validity_periods array with transactions). This step requires the prepaid feature to be enabled on the tenant. Paginate this collection independently using the nextPage cursor returned by the prepaid-balances operation."
+        "transform": "Call GET /object-query/prepaid-balances with filter origSubscriptionId.EQ:<originalId> where originalId comes from the subscription's originalId field (step s1). Adapt each returned row into the plural prepaid_balances shape (validity_periods array with transactions). This step requires the prepaid feature to be enabled on the tenant. Paginate this collection independently using the nextPage cursor returned by the prepaid-balances operation."
       },
       "v2": "prepaid_balances",
       "v2_type": "array"
@@ -527,99 +616,6 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].accountId",
-        "public_type": "string",
-        "step": "s1",
-        "transform": "none"
-      },
-      "v2": "account_id",
-      "v2_type": "string"
-    },
-    {
-      "disposition": "limitation",
-      "limitation": {
-        "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. The v2 versions endpoint supported an account expand. The public /object-query/subscriptions endpoint does not document an account expand for the versions endpoint (the account relation is GraphQL-only for version records). Fetch the account separately using GET /object-query/accounts/{key} with the accountId value from the subscription version record. No vetted GraphQL example is available."
-      },
-      "target": {
-        "field": "data[].account",
-        "public_type": "object",
-        "step": "s1",
-        "transform": "There is no public REST expand for the creator account of a subscription version. The account field is not populated via expand[] on this endpoint. Fetch the account separately using its id from the accountId field."
-      },
-      "v2": "account",
-      "v2_type": "object"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "field": "data[].invoiceOwnerId",
-        "public_type": "string",
-        "step": "s1",
-        "transform": "rename"
-      },
-      "v2": "invoice_owner_account_id",
-      "v2_type": "string"
-    },
-    {
-      "disposition": "limitation",
-      "limitation": {
-        "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. The v2 versions endpoint supported an invoice_owner_account expand. The public /object-query/subscriptions endpoint does not document an invoiceowner expand for the versions endpoint (the invoiceOwner relation is GraphQL-only for version records). Fetch the invoice owner account separately using GET /object-query/accounts/{key} with the invoiceOwnerId value from the subscription version record. No vetted GraphQL example is available."
-      },
-      "target": {
-        "field": "data[].invoiceOwner",
-        "public_type": "object",
-        "step": "s1",
-        "transform": "There is no public REST expand for the creator invoice owner account of a subscription version. The invoiceOwner field is not populated via expand[] on this endpoint. Fetch the invoice owner account separately using its id from the invoiceOwnerId field."
-      },
-      "v2": "invoice_owner_account",
-      "v2_type": "object"
-    },
-    {
-      "disposition": "limitation",
-      "limitation": {
-        "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. The v2 versions endpoint supported an actions expand that returned order actions. The public /object-query/subscriptions endpoint does not document an actions expand for version records (GraphQL-only; no vetted GraphQL example). Retrieve order actions separately using the orders or order actions list operation filtered by the subscription ID. No vetted GraphQL example is available."
-      },
-      "target": {
-        "field": "data[].order.orderActions",
-        "public_type": "array",
-        "step": "s1",
-        "transform": "There is no public REST expand for order actions of a subscription version. The orderActions field is not populated via expand[] on this endpoint. To retrieve order actions for a subscription, use the orders or order actions list operation filtered by the relevant subscription ID."
-      },
-      "v2": "actions",
-      "v2_type": "object"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "field": "data[].order",
-        "public_type": "object",
-        "step": "s1",
-        "transform": "Adapt the expanded related object into the mapped v2 shape; request expand[]=order to populate this field"
-      },
-      "v2": "order",
-      "v2_type": "object"
-    },
-    {
-      "disposition": "limitation",
-      "limitation": {
-        "kind": "paging_not_controllable",
-        "note": "The public API does not let you control paging for this part of the response. The public API returns the related ratePlans array with no per-parent page size or cursor control. v2 returns an object with a data array and an independent next_page cursor. To page through rate plans independently, use the rate plans list operation (GET /object-query/rate-plans) with a filter on the subscription id. No vetted GraphQL example is available."
-      },
-      "target": {
-        "field": "data[].ratePlans",
-        "public_type": "array",
-        "step": "s1",
-        "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
-      },
-      "v2": "subscription_plans",
-      "v2_type": "object"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
         "field": "nextPage",
         "public_type": "string",
         "step": "s1",
@@ -651,13 +647,12 @@
         "field": "data[]",
         "public_type": "object",
         "step": "s1",
-        "transform": "For each row of `data[]` in the successful JSON response, build the `custom_fields` object. Build the object only when the row contains `customFields`: a missing or null `customFields` leaves `custom_fields` out of the result (the `__c` properties are then not used). Subscription versions follow the subscription rule. Use the `customFields` array when the row has one, otherwise the `custom_fields` array; turn each `{key, value, type}` entry into `key: value` (when a key appears more than once, the last entry wins). Then convert `long` and `number` values to numbers, convert `boolean` values to true or false, and leave other types unchanged; null values stay null. If the row has neither array, collect every property whose name ends in `__c` into the object; an empty array gives `{}` and the `__c` properties are then not used. Include `custom_fields` only when it was requested."
+        "transform": "For each row of `data[]` in the successful JSON response, build the `custom_fields` object. Build the object only when the row contains `customFields`: a missing or null `customFields` leaves `custom_fields` out of the result (the `__c` properties are then not used). Use the `customFields` array when the row has one, otherwise the `custom_fields` array; turn each `{key, value, type}` entry into `key: value` (when a key appears more than once, the last entry wins). Then convert `long` and `number` values to numbers, convert `boolean` values to true or false, and leave other types unchanged; null values stay null. If the row has neither array, collect every property whose name ends in `__c` into the object; an empty array gives `{}` and the `__c` properties are then not used. Include `custom_fields` only when it was requested."
       },
       "v2": "custom_fields",
       "v2_type": "object"
     }
   ],
-  "route": "public_oq",
   "steps": [
     {
       "method": "GET",
@@ -666,22 +661,59 @@
       "step": "s1"
     },
     {
-      "linked_by": {
-        "from_field": "data[].originalId",
-        "from_step": "s1",
-        "param": "filter[]"
-      },
+      "inputs": [
+        {
+          "filter_field": "origSubscriptionId",
+          "from_field": "data[].originalId",
+          "from_step": "s1",
+          "param": "filter[]"
+        }
+      ],
       "method": "GET",
       "operation": "queryPrepaidBalances",
       "path": "/object-query/prepaid-balances",
       "step": "s2"
+    },
+    {
+      "inputs": [
+        {
+          "filter_field": "subscriptionid",
+          "from_field": "data[].id",
+          "from_step": "s1",
+          "param": "filter[]"
+        }
+      ],
+      "method": "GET",
+      "operation": "queryRatePlans",
+      "path": "/object-query/rate-plans",
+      "step": "s3"
+    },
+    {
+      "inputs": [
+        {
+          "dedupe": true,
+          "filter_field": "id",
+          "from_field": "data[].productRatePlanId",
+          "from_step": "s3",
+          "param": "filter[]"
+        }
+      ],
+      "method": "GET",
+      "operation": "queryProductRatePlans",
+      "path": "/object-query/product-rate-plans",
+      "step": "s4"
     }
   ],
   "unsupported": [
     {
       "kind": "header_not_supported",
-      "note": "The public APIs do not accept this header. The v2 API accepted the x-custom-auth and zuora-cache-enabled request headers; neither header has a public equivalent. The subscription versions route did not wire a cache handler, so zuora-cache-enabled had no effect on this operation. The public APIs authenticate via a bearer token in the Authorization header and optionally accept zuora-entity-ids to scope the request to an entity and zuora-track-id for request tracing. Send the OAuth bearer token in the Authorization header. Pass zuora-entity-ids to scope the request to a specific entity, or zuora-track-id for request tracing. Do not send zuora-cache-enabled; the public APIs have no such header. No vetted GraphQL example is available.",
+      "note": "The public APIs do not accept this header. The v2 API accepted the x-custom-auth and zuora-cache-enabled request headers; neither header has a public equivalent. The subscription list route did not wire a cache handler, so zuora-cache-enabled had no effect on this operation. The public APIs authenticate via a bearer token in the Authorization header and optionally accept zuora-entity-ids to scope the request to an entity and zuora-track-id for request tracing. Send the OAuth bearer token in the Authorization header. Pass zuora-entity-ids to scope the request to a specific entity, or zuora-track-id for request tracing. Do not send zuora-cache-enabled; the public APIs have no such header. No vetted GraphQL example is available.",
       "v2": "headers"
+    },
+    {
+      "kind": "header_not_supported",
+      "note": "The public APIs do not accept this header. The v2 API accepted the zuora-cache-enabled header, but the subscription list route did not wire a cache handler; cache-enabled list calls fell through to the live handler and applied filter[] normally. The public APIs have no zuora-cache-enabled header. Nothing to migrate for filter[] behavior. Do not send the zuora-cache-enabled header; the public APIs have no such header and always return current results. No vetted GraphQL example is available.",
+      "v2": "zuora-cache-enabled header + filter present"
     }
   ]
 }

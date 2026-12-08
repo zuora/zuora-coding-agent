@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.8.0] - 2026-12-08
+
+### Added
+- Zuora v2 migration: migration cards for `orders.get` and `subscriptions.patch`, including mixed-API cards that map one v2 operation to several public calls
+- Zuora v2 migration: fan-out mapping for `subscriptions.get`, `subscriptions.list`, and `subscriptions.versions`
+- Zuora v2 migration: write-card tooling with variant cards, body targets, and per-step error reporting
+- Zuora v2 migration: expand coverage check and tenant expand report
+
+### Improved
+- Zuora v2 migration: the scanner chooses cards by HTTP method
+- `subscriptions.versions` sorts by version, newest first, when no sort is given
+- The workflow-engine wrapper moved from `bin/` to `scripts/`, so the plugin uploads cleanly to claude.ai
+- Plugin packaging: removed committed Python bytecode from the plugin
+
+### Fixed
+- `subscriptions.patch` errors seen on test tenants
+- Expand handling for nested rows and `orders.get` expands
+- Taxation expand rows
+
+### Security
+- The `zuora-mcp` launcher is pinned to `zuora-mcp@1.1.0` instead of `latest`, so the code that runs matches the version reviewed
+
 ## [1.7.0] - 2026-11-13
 
 ### Added

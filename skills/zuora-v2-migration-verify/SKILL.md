@@ -15,7 +15,7 @@ Expected format: `plan=/path/to/v2-migration-plan.md` (default: `./v2-migration/
 
 ## What this skill does
 
-For each migration card it reads the same records through the v2 API and through the public route in a **sandbox**, and compares **only the fields your code reads**, using the mapping of the shipped pack. A card becomes `Verified` only when every field your code reads was compared and matched on every sampled record.
+For each migration card it reads the same records through the v2 API and through the public calls of its pack card (one call or several) in a **sandbox**, and compares **only the fields your code reads**, using the mapping of the shipped pack. A card becomes `Verified` only when every field your code reads was compared and matched on every sampled record.
 
 It checks that the pack's mapping holds on your sandbox data. It does not run the rewritten code in your repository.
 
@@ -40,14 +40,14 @@ export ZUORA_PARITY_CLIENT_SECRET="..."
 
 ### Step 1: Read the plan
 
-Read the plan (default `./v2-migration/v2-migration-plan.md`; if it does not exist, stop and tell the user to run `/zuora-v2-migration-design` first). Take the cards from the "Migration cards" section: pack id, route, status, the request table, and the response table with the v2 fields the code reads. The output directory is the plan's directory.
+Read the plan (default `./v2-migration/v2-migration-plan.md`; if it does not exist, stop and tell the user to run `/zuora-v2-migration-design` first). Take the cards from the "Migration cards" section: pack id, status, the request table, and the response table with the v2 fields the code reads. The output directory is the plan's directory.
 
 ### Step 2: Choose the cards
 
 Check every card whose status is `Likely` or `Needs human`. Leave out, and say so in the report:
 - a card with status `Not available in v1`;
-- `billing_documents.list` (its route is three requests and the tool does not compare it yet);
-- any field the pack marks as a limitation, GraphQL-only or not on the route (the tool lists these as skipped).
+- any field the pack marks as a limitation, GraphQL-only or `not_on_route` (the tool lists these as skipped);
+- a write step of a card (the tool never runs it; the card can reach at most `verified_with_limits`, "write not exercised").
 
 ### Step 3: Sample records
 
@@ -61,7 +61,7 @@ Prefer records the code actually handles. Sandbox data is often small; compare w
 Write `<outdir>/parity-plan.json` with one entry per checked card:
 
 ```json
-{ "cards": [ { "pack_id": "accounts.get", "route": "public_oq",
+{ "cards": [ { "pack_id": "accounts.get",
                "used_fields": ["account_number", "remaining_invoice_balance"],
                "samples": [ { "key": "<id or number>" } ],
                "v2":     { "params": { "expand[]": ["bill_to"] } },
@@ -78,7 +78,7 @@ Run:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/compare-parity.js" --plan <outdir>/parity-plan.json --dry-run
 ```
 
-Show the printed request list, the host, and the call cap (default 40 requests). Ask with `AskUserQuestion`: "Send these read-only GET requests to <host>?" Stop unless the answer is yes.
+Show the printed request list, the host, and the call cap (default 40 requests). A card with several steps (a chained lookup, or a union of lists) sends several requests per sample record; if the cap is reached the card is reported `partial`, never truncated silently. Ask with `AskUserQuestion`: "Send these read-only GET requests to <host>?" Stop unless the answer is yes.
 
 ### Step 6: Run the comparison
 
@@ -91,7 +91,7 @@ If the tool reports a missing variable or a refused host, report it and stop. Do
 ### Step 7: Interpret each card
 
 - `verified`: every field the code reads matched on every sampled record. Set the card's status to `Verified` in the plan and say which fields and how many records.
-- `verified_with_limits`: every field that could be compared matched on every sampled record, and the only fields skipped are limits the pack states itself (a limitation, GraphQL only, not on this route). Say which fields matched and how many records, and list the limit fields with the pack's own note. The card's status stays as the design plan set it (never `Verified`): the limit fields are exactly what the plan already says needs a decision.
+- `verified_with_limits`: every field that could be compared matched on every sampled record, and the only fields skipped are limits the pack states itself (a limitation, GraphQL only, not on the card). Say which fields matched and how many records, and list the limit fields with the pack's own note. The card's status stays as the design plan set it (never `Verified`): the limit fields are exactly what the plan already says needs a decision.
 - `partial`: some fields matched, some were skipped for a reason other than a stated limit (a nested object, a transform the tool does not check, an expand that was not requested, or a field without a pack item), or nothing could be compared, or one sample record could not be read (the report lists the failed request). The status stays as it was. List the skipped fields and the reason of each; the customer checks those by hand.
 - `mismatch`: a field differed. Set the card to `Needs human`, show the v2 value and the public value, and give the likely cause: a public expand the request did not send, a limitation, a data difference on that record, or a possible error in the pack mapping. If it looks like a pack error, say so and name the pack item (the card's pack id and the v2 field) so that the maintainers can look at it.
 - `error`: a request failed. Show the status codes and stop for that card.

@@ -362,8 +362,8 @@ Otherwise classify the failure and fix the **plan**:
 Fix procedure:
 
 1. Edit `output/<name>.plan.json` (not `.workflow.json`).
-2. Re-validate: `${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine validate-plan --stage plan -i output/<name>.plan.json` until `ok: true`.
-3. Rebuild: `${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine build -i output/<name>.plan.json -o output/<name>.workflow.json`.
+2. Re-validate: `${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh validate-plan --stage plan -i output/<name>.plan.json` until `ok: true`.
+3. Rebuild: `${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh build -i output/<name>.plan.json -o output/<name>.workflow.json`.
 4. Relint: `node ${CLAUDE_PLUGIN_ROOT}/scripts/lint-workflow-json.js output/<name>.workflow.json` until exit 0.
 5. Delete the previous `agent-verify-*` workflow if it still exists (`delete_workflow`).
 6. **Re-confirm with the user** (Step 2e) — reset `user_confirmed_import` / `user_confirmed_run` to `false` until they approve the retry.

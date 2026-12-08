@@ -618,7 +618,6 @@
       "v2": "transfer_to_accounting"
     }
   ],
-  "route": "public_oq",
   "steps": [
     {
       "method": "GET",

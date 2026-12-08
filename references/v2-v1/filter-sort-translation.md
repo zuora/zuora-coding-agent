@@ -466,23 +466,37 @@ Not applicable; `subscriptions.get` returns a single record and does not accept 
 
 | v2 expand value | public `expand[]` value | Notes |
 |---|---|---|
-| `subscription_plans` | `rateplans` | Returns an array of rate plans (subscription plans) |
+| `subscription_plans` | not an expand: call `GET /object-query/rate-plans` | The card reads the rate plans with `filter[]=subscriptionid.IN:[<subscription ids>]` and follows the cursor to the last page, so there is no `next_page` |
+| `subscription_plans.plan` | not an expand: call `GET /object-query/product-rate-plans` | Collect `productRatePlanId` from the rate plans, remove duplicates, look them up with `filter[]=id.IN:[...]` (50 per call) and attach each to the rate plans that use it |
+| `subscription_plans.plan.product` | `product` on the product-rate-plans call | Send `expand[]=product` on the product rate plan lookup; the product (with its custom fields) comes back whole and cannot be narrowed to chosen fields |
+| `subscription_plans.subscription_items` | `rateplancharges` on the rate-plans call | Send `expand[]=rateplancharges` (and `rateplancharges.rateplanchargetiers` for tiers) on the rate-plans call |
+| `subscription_plans.plan.prices` | `productrateplancharges` on the product-rate-plans call | Send `expand[]=productrateplancharges` (and `productrateplancharges.productrateplanchargetiers` for tiers) on the product rate plan lookup; the charges come back as an array (checked on a test tenant) |
+| `subscription_plans.subscription` | `subscription` on the rate-plans call | Returns the subscription object on each rate plan (checked on a test tenant); usually not needed, because each rate plan already carries `subscriptionId` |
+| `subscription_plans.subscription_items.price` | not an expand on the rate-plans call: call `GET /object-query/rate-plan-charges` | Send `filter[]=rateplanid.IN:[...]` and `expand[]=productrateplancharge`; the product rate plan charge (the price definition) comes back as one object on each charge (checked on a test tenant) |
+| `subscription_plans.subscription_items.subscription_plan` | `rateplan` on the rate-plan-charges call | Usually not needed: the charges already come inside their rate plan. Offered on the charges call (checked on a test tenant) |
 | `account` | `account` | Returns a single account object |
 | `invoice_owner_account` | `invoiceowner` | Returns a single account object |
 | `bill_to` | `billtocontact` | Returns a single contact object |
 | `sold_to` | `soldtocontact` | Returns a single contact object |
 | `invoice_items` | `invoiceitems` | Returns an array of invoice items |
+| `invoice_items.taxation_items` | not an expand: call `GET /object-query/invoice-items` | Send `filter[]=subscriptionid.EQ:<id>` (or `subscriptionnumber.EQ:<number>`, or `subscriptionid.IN:[...]`) with `expand[]=taxationitems`, up to 99 per page (fall back to 50 on a 400) and follow the cursor. The public name has no underscore. Checked on a test tenant: filters, expand name and page size are accepted; that tenant had no taxed items, so the shape of the returned tax rows is not confirmed |
+| `invoice_items.invoice` | `invoice` on the invoice-items call | Offered on the same call (checked on a test tenant) |
+| `invoice_items.subscription` | `subscription` on the invoice-items call | Offered on the same call (checked on a test tenant) |
+| `invoice_items.subscription_item` | `rateplancharge` on the invoice-items call | Offered on the same call (checked on a test tenant); the v2 subscription item is the rate plan charge |
+| `invoice_items.line_item` | not available | The invoice-items call offers no line item expand (HTTP 400 on a test tenant) |
 | `prepaid_balance` | not available | Not an expand in the public REST API: prepaid balances are a separate resource (`/object-query/prepaid-balances`, requires the prepaid feature); no vetted GraphQL example |
 | `prepaid_balances` | not available | Not an expand in the public REST API: prepaid balances are a separate resource (`/object-query/prepaid-balances`, requires the prepaid feature); no vetted GraphQL example |
 
-Nested expansions: the public API documents `rateplans.rateplancharges`, `rateplans.rateplancharges.rateplanchargetiers` and `rateplans.rateplancharges.discountapplydetails` for subscriptions; the v2 `price` segment has no documented public equivalent.
+Nested expansions: on the rate-plans call the public API documents `rateplancharges` and `rateplancharges.rateplanchargetiers` (verified on a test tenant); the v2 `price` segment has no documented public equivalent.
+
+**Repeat `expand[]`, do not join.** Send one `expand[]` parameter per value (`expand[]=account&expand[]=invoiceowner`). A comma-joined value (`expand[]=account,invoiceowner`) happens to work on a test tenant but the reference defines `expand[]` as an array, so do not rely on it. Also check each value against the table: an invalid name such as `account.soldto` returns HTTP 400 (the valid name is `soldtocontact`).
 
 Names are case-insensitive. Array relations return results without per-parent paging control via public REST; for per-parent paging use Object Query GraphQL (see the graphql-parity reference).
 
 #### 3.7.4 Fields namespace rules
 
-Use `subscription.fields[]` or `subscriptions.fields[]` for the root subscription. Use
-`rateplans.fields[]` for expanded rate plans, `account.fields[]` for the expanded account,
+Use `subscription.fields[]` or `subscriptions.fields[]` for the root subscription. To narrow
+the rate plans send `fields[]` on the rate-plans call; use `account.fields[]` for the expanded account,
 and so on.
 
 Output field order is not preserved.
@@ -565,17 +579,29 @@ parameter is translated to `filter[]=id.EQ:<value>` (if 32-hex) or
 
 Same keys as the subscription filter table. One field only, direction ASC or DESC.
 
-Default sort when no `sort[]` is supplied: `version.desc`.
+v2 returns the newest version first when no `sort[]` is sent, and the public call has no documented order without one: when the v2 call sends no sort, send `sort[]=version.desc`.
 
 #### 3.9.3 Expand relation names
 
 | v2 expand value | public `expand[]` value | Notes |
 |---|---|---|
-| `subscription_plans` | `rateplans` | Returns an array of rate plans |
-| `account` | not available | No public REST expand for the creator account of a version; no vetted GraphQL example |
-| `invoice_owner_account` | not available | No public REST expand for the creator invoice owner of a version; no vetted GraphQL example |
+| `subscription_plans` | not an expand: call `GET /object-query/rate-plans` | The card reads the rate plans with `filter[]=subscriptionid.IN:[<version ids>]` and follows the cursor to the last page, so there is no `next_page` |
+| `subscription_plans.plan` | not an expand: call `GET /object-query/product-rate-plans` | Collect `productRatePlanId` from the rate plans, remove duplicates, look them up with `filter[]=id.IN:[...]` (50 per call) and attach each to the rate plans that use it |
+| `subscription_plans.plan.product` | `product` on the product-rate-plans call | Send `expand[]=product` on the product rate plan lookup; the product (with its custom fields) comes back whole and cannot be narrowed to chosen fields |
+| `subscription_plans.subscription_items` | `rateplancharges` on the rate-plans call | Send `expand[]=rateplancharges` (and `rateplancharges.rateplanchargetiers` for tiers) on the rate-plans call |
+| `subscription_plans.plan.prices` | `productrateplancharges` on the product-rate-plans call | Send `expand[]=productrateplancharges` (and `productrateplancharges.productrateplanchargetiers` for tiers) on the product rate plan lookup; the charges come back as an array (checked on a test tenant) |
+| `subscription_plans.subscription` | `subscription` on the rate-plans call | Returns the subscription object on each rate plan (checked on a test tenant); usually not needed, because each rate plan already carries `subscriptionId` |
+| `subscription_plans.subscription_items.price` | not an expand on the rate-plans call: call `GET /object-query/rate-plan-charges` | Send `filter[]=rateplanid.IN:[...]` and `expand[]=productrateplancharge`; the product rate plan charge (the price definition) comes back as one object on each charge (checked on a test tenant) |
+| `subscription_plans.subscription_items.subscription_plan` | `rateplan` on the rate-plan-charges call | Usually not needed: the charges already come inside their rate plan. Offered on the charges call (checked on a test tenant) |
+| `account` | `account` | Returns the subscription's current account (`accountId`), not the creator account of the version. For the creator account fetch the account by `creatorAccountId` |
+| `invoice_owner_account` | `invoiceowner` | Returns the subscription's current invoice owner account (`invoiceOwnerId`). For the creator invoice owner fetch the account by `creatorInvoiceOwnerId` |
 | `bill_to` | `billtocontact` | Returns a single contact object |
-| `actions` | not available | No public REST expand for order actions of a version; no vetted GraphQL example |
+| `order` | `order` | Returns the order that created the version |
+| `actions` | not available | Not an expand on subscriptions (rejected with HTTP 400). Get the order that created the version with `GET /object-query/orders/{key}` (the version's `orderId`) and `expand[]=orderactions`, or use `GET /v1/orders/subscription/{subscriptionNumber}` for every order of the subscription. Order actions can be filtered only by `orderid` |
+| `actions.order` | not available | `actions` is not an expand (see the `actions` row). Read the order that created the version with `GET /object-query/orders/{key}`, passing the version's `orderId` as the key |
+| `actions.subscription` | not available | `actions` is not an expand (see the `actions` row). The order actions call offers `expand[]=subscription` when read with `GET /object-query/order-actions` filtered by `orderid` |
+| `actions.rate_plans` | not available | `actions` is not an expand (see the `actions` row). The nearest is `orderactions.subscription.rateplans` on the orders call, which returns every rate plan of the action's subscription, not only the plans the action touched |
+| `actions.rate_plans.rate_plan_charges` | not available | `actions` is not an expand (see the `actions` row). The nearest is `orderactions.subscription.rateplans.rateplancharges` on the orders call, with the same difference as the row above |
 
 Names are case-insensitive. Array relations return results without per-parent paging control via public REST; for per-parent paging use Object Query GraphQL (see the graphql-parity reference).
 
@@ -593,6 +619,110 @@ Output field order is not preserved.
 - OR across different filter fields: use two calls and combine in code.
 - Related-object filter keys: not supported by the public filter grammar.
 - Per-parent paging on nested arrays: GP-none.
+
+---
+
+### orders-get
+
+Card: `orders.get` (GET /orders/{order_id})
+Object: `order`
+
+#### 3.10.1 Filter keys
+
+`orders.get` is a get-by-key operation. The public Object Query equivalent is
+`/object-query/orders/{key}`. This operation does **not** accept `filter[]`; the order is
+identified by the path key. v2 declared `filter[]` on this route but ignored it.
+
+Key format: v2 reads a 32-character hexadecimal value as the order record id and any other value
+as the order number. Whether the public `key` accepts both forms is **not confirmed**; check it in
+a sandbox before relying on the order number form.
+
+#### 3.10.2 Sort keys
+
+Not applicable; `orders.get` returns a single record and does not accept `sort[]`.
+
+#### 3.10.3 Expand relation names
+
+v2 always expanded subscriptions, subscription plans, subscription items, order actions and line
+items. The public get-by-key call expands nothing unless asked, so send the full set of expand
+values whenever the v2 response shape is needed.
+
+| v2 expand value | public `expand[]` value | Notes |
+|---|---|---|
+| `account` | `account` | Returns a single account object |
+| `order_actions` | `orderactions` | Returns an array of order actions |
+| `subscriptions` | `orderactions.subscription` | Returns the subscription of each order action |
+| `subscriptions.subscription_plans` | `orderactions.subscription.rateplans` | Returns an array of rate plans (subscription plans) |
+| `subscriptions.subscription_plans.subscription_items` | `orderactions.subscription.rateplans.rateplancharges` | Returns an array of rate plan charges (subscription items) |
+| `order_actions.subscription` | `orderactions.subscription` | Same call as the `subscriptions` row (checked on a test tenant) |
+| `order_actions.rate_plans` | `orderactions.subscription.rateplans` | Nearest public expand: it returns every rate plan of the action's subscription, not only the plans that action added or removed. For the plans an action touched read the order (the v1 order step of this card) |
+| `order_actions.rate_plans.rate_plan_charges` | `orderactions.subscription.rateplans.rateplancharges` | Nearest public expand, with the same difference as the row above (checked on a test tenant) |
+| `subscriptions.account` | not available | No expand for it on the order call (observed on a test tenant). Read the account with `GET /object-query/accounts/{key}`, passing the `accountId` of the subscription as the key |
+| `subscriptions.invoice_owner_account` | not available | No expand for it on the order call (observed on a test tenant). Read the account with `GET /object-query/accounts/{key}` passing `invoiceOwnerId` of the subscription as the key |
+| `subscriptions.invoice_items` | not available | No expand for it on the order call (observed on a test tenant). Read `GET /object-query/invoice-items` filtered by `subscriptionid` |
+| `line_items` | `orderlineitems` | Returns an array of order line items; `orderlineitems.invoiceitems` is also offered (observed on a test tenant) |
+
+Names are case-insensitive. Array relations return only the first page of related records, with no per-parent paging control via public REST; for per-parent paging read the related records with their own list operations (`/object-query/order-actions`, `/object-query/order-line-items`, `/object-query/rate-plans`) filtered by order id or subscription id.
+
+#### 3.10.4 Fields namespace rules
+
+Use `order.fields[]` or `orders.fields[]` for the root order. Use the public expand name for an
+expanded relation (`orderactions.fields[]`, `account.fields[]`). A name the API does not know,
+such as a v2 name with underscores, is silently ignored and the full record is returned.
+
+The public `fields[]` projection narrows only the response output, not the upstream fetch.
+Output field order is not preserved.
+
+#### Not supported by the public APIs
+
+- `filter[]` on `orders.get`: the get-by-key operation identifies the order by the path key; v2 ignored it too.
+- `page_size` on `orders.get`: v2 ignored it; expanded related records are returned as a first page only.
+- Per-parent paging on expanded arrays: use the related list operations named above.
+
+---
+
+### subscriptions-patch
+
+Card: `subscriptions.patch` (PATCH /subscriptions/{subscription_id})
+Object: `subscription`
+
+`subscriptions.patch` is a write card. v2 treats the request body as one of two things: a body with only
+`custom_fields`, `description`, `invoice_separately` or the `start_on` dates updates the subscription **in place**
+(no new version); a body with any other key creates an **order** (and a new version). The card has one covered
+variant (`custom_fields`) and three variants that are not covered yet; the agent picks the variant from the body keys
+at the call site.
+
+#### 3.11.1 Filter keys, sort keys
+
+Not applicable: the update takes no `filter[]`, `sort[]`, `page_size` or cursor (v2 declared `filter[]` and `page_size` on the
+route and ignored them).
+
+#### 3.11.2 Body fields
+
+| v2 body key | Public equivalent | Notes |
+|---|---|---|
+| `custom_fields` | `customFields` in the body of `PUT /v1/subscriptions/{subscriptionNumber}/customFields` | In place, no new version. The call takes the subscription **number**, so a caller that has only the id reads the number first (`GET /object-query/subscriptions/{key}`, field `name`). Custom field names end in `__c`. |
+| `description` | none in place | `PUT /v1/subscriptions/{subscription-key}` accepts `notes` but creates a new version and carries billing options; a customer decision |
+| `invoice_separately` | none in place | `PUT /v1/subscriptions/{subscription-key}` accepts `invoiceSeparately` but creates a new version and carries billing options; a customer decision |
+| `start_on` (contract effective, customer acceptance, service activation) | none in place | The Orders API sets them as trigger dates of an order action: a different operation |
+| `add_subscription_plans`, `remove_subscription_plans`, `replace_subscription_plans`, `update_subscription_plans` | not covered yet | v2 creates an order |
+| `terms`, `account_id`, `account_number`, `invoice_owner_account_id`, `invoice_owner_account_number`, `bill_to_id`, `sold_to_id`, `payment_terms`, `billing_document_settings`, `change_reason` | not covered yet | v2 creates an order; the billing and payment keys are rejected on their own |
+| `renew`, `renewals`, `pause`, `cancel`, `resume` | not covered yet | v2 creates an order |
+
+`PUT /v1/object/subscription/{id}` (the route v2 used internally for the in-place update) is not in the published
+reference and is not recommended: never propose it.
+
+#### 3.11.3 Expand relation names, fields
+
+Not applicable to the update. v2 read the subscription again after the update and returned it with the caller's `expand[]`
+and `fields[]`; the public update returns no subscription, so send them on the `subscriptions.get` read that follows
+(`then_read`), and use its tables (section `subscriptions-get`).
+
+#### Not supported by the public APIs
+
+- The updated subscription in the response: read it again.
+- In-place update of `description`, `invoice_separately` and the `start_on` dates: see the table.
+- The order variants: not covered yet.
 
 ---
 

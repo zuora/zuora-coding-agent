@@ -1,11 +1,24 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "v2-to-v1 mapping pack schema",
-  "description": "Schema for the index file and route files in the v2-to-v1 mapping pack. All schemas use additionalProperties: false.",
+  "description": "Schema for the index file and card files in the v2-to-v1 mapping pack. All schemas use additionalProperties: false.",
   "$defs": {
     "nonEmptyString": {
       "type": "string",
       "minLength": 1
+    },
+    "inputEntry": {
+      "type": "object",
+      "required": ["from_field", "from_step", "param"],
+      "additionalProperties": false,
+      "properties": {
+        "from_field": { "type": "string", "minLength": 1 },
+        "from_step": { "type": "string", "minLength": 1 },
+        "param": { "type": "string", "minLength": 1 },
+        "filter_field": { "type": "string", "minLength": 1 },
+        "dedupe": { "type": "boolean" },
+        "chunk_size": { "type": "integer", "minimum": 1 }
+      }
     },
     "stepEntry": {
       "type": "object",
@@ -16,15 +29,11 @@
         "method": { "type": "string", "minLength": 1 },
         "path": { "type": "string", "minLength": 1 },
         "operation": { "type": "string", "minLength": 1 },
-        "linked_by": {
-          "type": "object",
-          "required": ["from_field", "from_step", "param"],
-          "additionalProperties": false,
-          "properties": {
-            "from_field": { "type": "string", "minLength": 1 },
-            "from_step": { "type": "string", "minLength": 1 },
-            "param": { "type": "string", "minLength": 1 }
-          }
+        "api": { "type": "string", "enum": ["public_oq", "v1_rest"] },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/inputEntry" }
         }
       }
     },
@@ -172,6 +181,19 @@
       "required": ["cases", "route", "v2"],
       "additionalProperties": false,
       "properties": {
+        "by_step": {
+          "type": "object",
+          "description": "Optional errors per step id, for a card whose steps fail in different shapes (for example a v1 write next to an Object Query read). errors.route stays the shape of the main call.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["body", "retry_signal"],
+            "additionalProperties": false,
+            "properties": {
+              "body": { "type": "string", "minLength": 1 },
+              "retry_signal": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "cases": {
           "type": "array",
           "items": {
@@ -205,9 +227,9 @@
         }
       }
     },
-    "routeFile": {
+    "cardFile": {
       "type": "object",
-      "required": ["errors", "id", "request", "response", "route", "steps", "unsupported"],
+      "required": ["errors", "id", "request", "response", "steps", "unsupported"],
       "additionalProperties": false,
       "properties": {
         "errors": { "$ref": "#/$defs/errorsBlock" },
@@ -220,7 +242,6 @@
           "type": "array",
           "items": { "$ref": "#/$defs/routeItem" }
         },
-        "route": { "type": "string", "minLength": 1 },
         "steps": {
           "type": "array",
           "minItems": 1,
@@ -232,31 +253,88 @@
         }
       }
     },
-    "indexCard": {
+    "appliesWhen": {
       "type": "object",
-      "required": ["files", "id", "map_digest", "recommended_route", "routes", "v2"],
+      "required": ["note"],
       "additionalProperties": false,
+      "description": "When a variant applies: plain text for the agent plus the request body keys that select it. The agent checks it against the call site; nothing here runs.",
       "properties": {
-        "files": {
-          "type": "object",
-          "additionalProperties": { "type": "string", "minLength": 1 }
-        },
-        "id": { "type": "string", "minLength": 1 },
-        "map_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-        "recommended_route": {
-          "type": "object",
-          "required": ["api", "rationale"],
-          "additionalProperties": false,
-          "properties": {
-            "api": { "type": "string", "minLength": 1 },
-            "rationale": { "type": "string", "minLength": 1 }
-          }
-        },
-        "routes": {
+        "note": { "type": "string", "minLength": 1 },
+        "body_keys_only": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The variant applies when the request body has no key outside this list (it need not have all of them)."
         },
+        "body_keys_any": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The variant applies when the request body has at least one of these keys."
+        }
+      }
+    },
+    "coveredVariant": {
+      "type": "object",
+      "required": ["applies_when", "id", "request", "response", "steps", "unsupported"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "applies_when": { "$ref": "#/$defs/appliesWhen" },
+        "status": { "type": "string", "const": "covered" },
+        "note": { "type": "string", "minLength": 1 },
+        "request": { "type": "array", "items": { "$ref": "#/$defs/routeItem" } },
+        "response": { "type": "array", "items": { "$ref": "#/$defs/routeItem" } },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/stepEntry" } },
+        "unsupported": { "type": "array", "items": { "$ref": "#/$defs/unsupportedItem" } },
+        "then_read": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of a read card to run after the write of this variant, because v2 returned the updated record. The agent uses that card's steps and field mapping."
+        }
+      }
+    },
+    "notCoveredVariant": {
+      "type": "object",
+      "required": ["applies_when", "id", "note", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "applies_when": { "$ref": "#/$defs/appliesWhen" },
+        "status": { "type": "string", "const": "not_covered" },
+        "note": { "type": "string", "minLength": 1 },
+        "covers_v2": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The v2 request fields this placeholder accounts for."
+        }
+      }
+    },
+    "variantEntry": {
+      "oneOf": [
+        { "$ref": "#/$defs/coveredVariant" },
+        { "$ref": "#/$defs/notCoveredVariant" }
+      ]
+    },
+    "variantCardFile": {
+      "type": "object",
+      "required": ["errors", "id", "variants"],
+      "additionalProperties": false,
+      "description": "A card for a v2 operation whose behaviour depends on the request body: one variant per body shape. A covered variant is self-contained (steps, request, response, unsupported). Cards without variants keep the cardFile shape.",
+      "properties": {
+        "errors": { "$ref": "#/$defs/errorsBlock" },
+        "id": { "type": "string", "minLength": 1 },
+        "variants": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/variantEntry" } }
+      }
+    },
+    "indexCard": {
+      "type": "object",
+      "required": ["file", "id", "map_digest", "v2"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "map_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
         "v2": {
           "type": "object",
           "required": ["method", "operation_id", "path"],
@@ -301,6 +379,7 @@
   },
   "oneOf": [
     { "$ref": "#/$defs/indexFile" },
-    { "$ref": "#/$defs/routeFile" }
+    { "$ref": "#/$defs/cardFile" },
+    { "$ref": "#/$defs/variantCardFile" }
   ]
 }

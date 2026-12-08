@@ -1,7 +1,7 @@
 {
   "zuora-mcp": {
     "command": "npx",
-    "args": ["-y", "zuora-mcp@latest"],
+    "args": ["-y", "zuora-mcp@1.1.0"],
     "env": {
       "ZUORA_BASE_URL": "${ZUORA_BASE_URL}",
       "ZUORA_CLIENT_ID": "${ZUORA_CLIENT_ID}",

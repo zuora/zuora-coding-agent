@@ -2,28 +2,28 @@
   "errors": {
     "cases": [
       {
-        "migration_note": "No change needed for the not-found case on a list operation; both v2 and the public route return an empty list rather than a 404.",
-        "public_oq": "An empty result set is not an error; the route returns an empty data array with HTTP 200",
+        "migration_note": "v2 returns a structured body with type and errors[]; the public OQ route answers HTTP 404 with an error object wrapping a code and message (observed). Validate that the account key exists before calling if you depend on a specific error shape.",
+        "public_oq": "HTTP 404 with body {\"error\":{\"code\":10404001,\"message\":\"Unknown business object '<key>'\"}} (observed on a test tenant; not in the contract)",
         "situation": "not_found",
-        "v2": "An empty result set is not an error; v2 returns an empty data array with HTTP 200 when no accounts match the filter"
+        "v2": "404, type not_found, errors[0].code resource_not_found, errors[0].parameter id; raised when the account key matches no record"
       },
       {
-        "migration_note": "v2 returns a structured errors array with a specific code and parameter; the public OQ route wraps the error in an error object with a code integer and message string; no parameter field is returned.",
+        "migration_note": "v2 returns a structured errors array with a specific code and parameter; the public OQ route wraps the error in an error object with a code integer and message string; no parameter field is returned; v1_rest does not document this case for the account get operation.",
         "public_oq": "HTTP 400 with body {\"error\":{\"code\": integer, \"message\": string}}; retry_signal not documented",
         "situation": "invalid_filter_or_enum",
         "v2": "400, type bad_request, errors[0].code invalid_filter or invalid_parameter, errors[0].parameter filter[]; raised when a filter field, operator, or enum value is not supported"
       },
       {
-        "migration_note": "Both v2 page_size and the public pageSize accept 1 to 99; the public default is 10; v2 page_size values in that range carry over unchanged. A malformed cursor returns an observed HTTP 500 on the public route.",
-        "public_oq": "HTTP 400 with body {\"error\":{\"code\": integer, \"message\": string}} for an invalid pageSize; an invalid cursor returns HTTP 500 with body {\"errors\":[{\"message\": string}]} (observed on a test tenant); retry_signal not documented",
+        "migration_note": "This is a get-by-key operation and does not use cursor-based paging. Both v2 page_size and the public pageSize accept 1 to 99; the default for the public route is 10. v1_rest does not document this case for the account get operation.",
+        "public_oq": "HTTP 400 with body {\"error\":{\"code\": integer, \"message\": string}}; the get-by-key operation accepts pageSize for nested expand paging but does not use a top-level cursor; retry_signal not documented",
         "situation": "invalid_page_size_or_cursor",
-        "v2": "400, type bad_request, errors[0].parameter page_size; raised by request-schema validation when page_size is outside 1-99 or the cursor is malformed"
+        "v2": "400, type bad_request, errors[0].parameter page_size; this is a get-by-key operation and does not accept a cursor parameter; only page_size validation applies when a page_size value outside 1-99 is supplied."
       },
       {
-        "migration_note": "v2 list does not validate id format in filter[]; a non-hex value returns no rows rather than a 400; do not rely on a filter validation error to detect malformed identifiers on the list route.",
-        "public_oq": "behavior not documented; a non-hex value in a filter likely returns an empty data array with HTTP 200; do not rely on a 400 for non-hex filter values",
+        "migration_note": "v2 treats an unrecognised or malformed key as a not-found condition. The public OQ route also returns HTTP 404 with an error object (observed). Validate the key format before calling the API.",
+        "public_oq": "HTTP 404 with body {\"error\":{\"code\":10404001,\"message\":\"Unknown business object '<key>'\"}} (observed on a test tenant for both an unknown key and a malformed key; not in the contract)",
         "situation": "malformed_identifier",
-        "v2": "no error; list filter validation rejects only syntax errors and invalid enum values; non-hex id values in filter[] are not validated for id format and the query returns an empty data array with HTTP 200"
+        "v2": "404, type not_found, errors[0].code resource_not_found, errors[0].parameter id; a key that is neither a valid 32-hex record ID nor a matching account number causes the record-not-found path to fire"
       },
       {
         "migration_note": "v2 signals authorization failures with type unauthorized and retryable=false; the public OQ route returns a plain message string in the body on 400 or 401 with no explicit retry signal; do not use the v2 retryable flag as the retry signal on the public route.",
@@ -39,7 +39,7 @@
       }
     ],
     "route": {
-      "body": "400 and 404 errors return {\"error\":{\"code\": integer, \"message\": string}}; a missing bearer token returns HTTP 400 {\"message\":\"No bearer token\"}; an invalid bearer token returns HTTP 401 {\"message\":\"Authentication error\"}; an invalid cursor returns HTTP 500 {\"errors\":[{\"message\": string}]} (status codes observed on a test tenant; not all codes are in the contract)",
+      "body": "400 and 404 errors return {\"error\":{\"code\": integer, \"message\": string}}; a missing bearer token returns HTTP 400 {\"message\":\"No bearer token\"}; an invalid bearer token returns HTTP 401 {\"message\":\"Authentication error\"} (status codes observed on a test tenant; not all codes are in the contract)",
       "retry_signal": "not documented"
     },
     "v2": {
@@ -47,43 +47,16 @@
       "retry_signal": "retryable flag in the response body; always false for Object Query errors"
     }
   },
-  "id": "accounts.list",
+  "id": "accounts.get",
   "request": [
     {
       "disposition": "confirmed",
       "target": {
-        "in": "query",
-        "param": "filter[]",
-        "transform": "Translate v2 filter keys and values to public OQ field names as documented in the filter and sort translation reference, section accounts-list. Field names are case-insensitive. No enum translation for status: pass the value through unchanged. Identifier fields (id, parent_account_id, communication_profile_id, default_payment_method_id, invoice_template_id, bill_to_id, sold_to_id) accept 32-character hexadecimal record IDs. Date fields (last_invoice_date) use YYYY-MM-DD format. Timestamp fields (updated_time) use ISO 8601 format."
+        "in": "path",
+        "param": "key",
+        "transform": "Pass the account_id value as the key path parameter; if the value is a 32-character hexadecimal string it is treated as the record ID, otherwise it is treated as the account number"
       },
-      "v2": "filter[]"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "in": "query",
-        "param": "sort[]",
-        "transform": "Translate the v2 sort key to the public OQ field name as documented in the filter and sort translation reference, section accounts-list. Field names are case-insensitive. Pass exactly one sort[] value; direction asc or desc."
-      },
-      "v2": "sort[]"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "in": "query",
-        "param": "pageSize",
-        "transform": "Rename to pageSize; both v2 page_size and the public pageSize accept 1 to 99; the public default is 10. A value from 1 to 99 is passed through unchanged; a literal outside 1 to 99 is clamped to the nearest bound in the migrated code (the public route rejects it with HTTP 400, as v2 does) and the change is reported."
-      },
-      "v2": "page_size"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "in": "query",
-        "param": "cursor",
-        "transform": "Pass the nextPage value returned by the previous page of this operation unchanged; only use cursors issued by this operation; absent or null nextPage means there is no further page"
-      },
-      "v2": "cursor"
+      "v2": "account_id (path)"
     },
     {
       "disposition": "limitation",
@@ -94,7 +67,7 @@
       "target": {
         "in": "query",
         "param": "expand[]",
-        "transform": "Translate v2 relation names to the documented public expand[] values listed in the filter and sort translation reference, section accounts-list. Public expand values: subscriptions, paymentmethods, payments, invoices, creditmemos, debitmemos (use these three to replace the v2 billing_documents relation), billto, soldto, defaultpaymentmethod, usages. The nested path subscriptions.rateplans and subscriptions.rateplans.rateplancharges are documented; other nested paths are not documented. Names are case-insensitive. Per-parent paging of array relations is not controllable via public REST."
+        "transform": "Translate v2 relation names to the documented public expand[] values listed in the filter and sort translation reference, section accounts-get. Public expand values: subscriptions, paymentmethods, payments, invoices, creditmemos, debitmemos (use these three to replace the v2 billing_documents relation), billto, soldto, defaultpaymentmethod, usages. The nested path subscriptions.rateplans and subscriptions.rateplans.rateplancharges are documented; other nested paths are not documented. Names are case-insensitive. Per-parent paging of array relations is not controllable via public REST."
       },
       "v2": "expand[]"
     },
@@ -102,12 +75,12 @@
       "disposition": "limitation",
       "limitation": {
         "kind": "differs_from_v2",
-        "note": "The public API behaves differently from v2 here. The public API behaves differently from v2 here. v2 narrows the upstream data fetch to only the requested fields before sending the query; the public OQ REST fields[] parameter narrows only the response output, not the upstream fetch. Nested object field narrowing may differ from v2 behavior. Supply account.fields[] with public OQ field names to project the response. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-7."
+        "note": "The public API behaves differently from v2 here. The public API behaves differently from v2 here. v2 narrows the upstream data fetch to only the requested fields before sending the query; the public OQ REST fields[] parameter narrows only the response output, not the upstream fetch. Nested object field narrowing (e.g. narrowing subscription fields within an account expand) may differ from v2 behavior. Supply account.fields[] with public OQ field names to project the response. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-7."
       },
       "target": {
         "in": "query",
         "param": "fields[]",
-        "transform": "Translate requested v2 field names to public Object Query field names and pass as account.fields[] (or the matching <relation>.fields[] for expanded objects) as described in the filter and sort translation reference, section accounts-list. Use account.fields[] or accounts.fields[] for the root object; use <relation>.fields[] for each expanded relation. Output field order is not preserved."
+        "transform": "Translate requested v2 field names to public Object Query field names and pass as account.fields[] (or the matching <relation>.fields[] for expanded objects) as described in the filter and sort translation reference, section accounts-get. Use account.fields[] or accounts.fields[] for the root object; use <relation>.fields[] for each expanded relation. Output field order is not preserved."
       },
       "v2": "<object>.fields[] (account.fields[], subscriptions.fields[], ...)"
     }
@@ -116,7 +89,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].id",
+        "field": "id",
         "public_type": "string",
         "transform": "none"
       },
@@ -126,7 +99,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].createdDate",
+        "field": "createdDate",
         "public_type": "string",
         "transform": "rename"
       },
@@ -136,7 +109,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].updatedDate",
+        "field": "updatedDate",
         "public_type": "string",
         "transform": "rename"
       },
@@ -146,7 +119,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].createdById",
+        "field": "createdById",
         "public_type": "string",
         "transform": "none"
       },
@@ -156,7 +129,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].updatedById",
+        "field": "updatedById",
         "public_type": "string",
         "transform": "none"
       },
@@ -166,7 +139,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].accountNumber",
+        "field": "accountNumber",
         "public_type": "string",
         "transform": "none"
       },
@@ -176,7 +149,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].autoPay",
+        "field": "autoPay",
         "public_type": "boolean",
         "transform": "none"
       },
@@ -186,7 +159,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].batch",
+        "field": "batch",
         "public_type": "string",
         "transform": "none"
       },
@@ -196,7 +169,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].billCycleDay",
+        "field": "billCycleDay",
         "public_type": "integer",
         "transform": "none"
       },
@@ -206,7 +179,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].billToId",
+        "field": "billToId",
         "public_type": "string",
         "transform": "none"
       },
@@ -216,7 +189,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].soldToId",
+        "field": "soldToId",
         "public_type": "string",
         "transform": "none"
       },
@@ -226,7 +199,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].communicationProfileId",
+        "field": "communicationProfileId",
         "public_type": "string",
         "transform": "none"
       },
@@ -236,7 +209,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].crmId",
+        "field": "crmId",
         "public_type": "string",
         "transform": "none"
       },
@@ -246,7 +219,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].defaultPaymentMethodId",
+        "field": "defaultPaymentMethodId",
         "public_type": "string",
         "transform": "none"
       },
@@ -256,7 +229,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].name",
+        "field": "name",
         "public_type": "string",
         "transform": "none"
       },
@@ -266,7 +239,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].notes",
+        "field": "notes",
         "public_type": "string",
         "transform": "rename"
       },
@@ -276,7 +249,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].parentId",
+        "field": "parentId",
         "public_type": "string",
         "transform": "rename"
       },
@@ -286,7 +259,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].paymentGateway",
+        "field": "paymentGateway",
         "public_type": "string",
         "transform": "none"
       },
@@ -296,7 +269,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].paymentTerm",
+        "field": "paymentTerm",
         "public_type": "string",
         "transform": "rename"
       },
@@ -306,7 +279,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].sequenceSetId",
+        "field": "sequenceSetId",
         "public_type": "string",
         "transform": "none"
       },
@@ -316,7 +289,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].currency",
+        "field": "currency",
         "public_type": "string",
         "transform": "none"
       },
@@ -326,7 +299,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].salesRepName",
+        "field": "salesRepName",
         "public_type": "string",
         "transform": "rename"
       },
@@ -336,7 +309,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].status",
+        "field": "status",
         "public_type": "string",
         "transform": "If status is present, status === \"Active\"; otherwise omit"
       },
@@ -346,7 +319,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].totalDebitMemoBalance",
+        "field": "totalDebitMemoBalance",
         "public_type": "number",
         "transform": "rename"
       },
@@ -356,7 +329,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].totalInvoiceBalance",
+        "field": "totalInvoiceBalance",
         "public_type": "number",
         "transform": "rename"
       },
@@ -366,7 +339,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].unappliedCreditMemoAmount",
+        "field": "unappliedCreditMemoAmount",
         "public_type": "number",
         "transform": "rename"
       },
@@ -376,7 +349,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].unappliedBalance",
+        "field": "unappliedBalance",
         "public_type": "number",
         "transform": "rename"
       },
@@ -386,7 +359,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].organizationId",
+        "field": "organizationId",
         "public_type": "string",
         "transform": "none"
       },
@@ -396,7 +369,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].vATId",
+        "field": "vATId",
         "public_type": "string",
         "transform": "rename"
       },
@@ -406,7 +379,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].additionalEmailAddresses",
+        "field": "additionalEmailAddresses",
         "public_type": "string",
         "transform": "Split comma-separated string and trim each entry; null produces []"
       },
@@ -416,7 +389,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].creditMemoTemplateId",
+        "field": "creditMemoTemplateId",
         "public_type": "string",
         "transform": "rename"
       },
@@ -426,7 +399,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].debitMemoTemplateId",
+        "field": "debitMemoTemplateId",
         "public_type": "string",
         "transform": "rename"
       },
@@ -436,7 +409,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].invoiceTemplateId",
+        "field": "invoiceTemplateId",
         "public_type": "string",
         "transform": "rename"
       },
@@ -446,7 +419,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].invoiceDeliveryPrefsEmail",
+        "field": "invoiceDeliveryPrefsEmail",
         "public_type": "boolean",
         "transform": "rename"
       },
@@ -456,7 +429,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].invoiceDeliveryPrefsPrint",
+        "field": "invoiceDeliveryPrefsPrint",
         "public_type": "boolean",
         "transform": "rename"
       },
@@ -466,7 +439,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxCompanyCode",
+        "field": "taxCompanyCode",
         "public_type": "string",
         "transform": "rename"
       },
@@ -476,7 +449,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptDescription",
+        "field": "taxExemptDescription",
         "public_type": "string",
         "transform": "rename"
       },
@@ -486,7 +459,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptExpirationDate",
+        "field": "taxExemptExpirationDate",
         "public_type": "string",
         "transform": "rename"
       },
@@ -496,7 +469,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptCertificateID",
+        "field": "taxExemptCertificateID",
         "public_type": "string",
         "transform": "rename"
       },
@@ -506,7 +479,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptIssuingJurisdiction",
+        "field": "taxExemptIssuingJurisdiction",
         "public_type": "string",
         "transform": "rename"
       },
@@ -516,7 +489,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptEffectiveDate",
+        "field": "taxExemptEffectiveDate",
         "public_type": "string",
         "transform": "rename"
       },
@@ -526,7 +499,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptStatus",
+        "field": "taxExemptStatus",
         "public_type": "string",
         "transform": "Map PendingVerification→pending, Yes→verified, No→not_valid; omit other values"
       },
@@ -536,7 +509,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].taxExemptEntityUseCode",
+        "field": "taxExemptEntityUseCode",
         "public_type": "string",
         "transform": "rename"
       },
@@ -546,7 +519,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].vATId",
+        "field": "vATId",
         "public_type": "string",
         "transform": "rename"
       },
@@ -560,7 +533,7 @@
         "note": "The public API behaves differently from v2 here. v1 REST contacts lack the audit fields created_by_id, updated_by_id, created_time, and updated_time. Object Query contacts include those audit fields. The remaining differences between the Object Query contact shape and the full v2 contact output are: v2's null custom-field handling, the other_phone_type enum mapping, and per-field projection semantics. Use the public contact fields available in the Object Query REST expansion for standard contact data. For complete field parity with v2 contact output, a supplemental data retrieval strategy is required. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-3."
       },
       "target": {
-        "field": "data[].billTo",
+        "field": "billTo",
         "public_type": "object",
         "transform": "Adapt the expanded related object into the mapped v2 shape"
       },
@@ -574,7 +547,7 @@
         "note": "The public API behaves differently from v2 here. v1 REST contacts lack the audit fields created_by_id, updated_by_id, created_time, and updated_time. Object Query contacts include those audit fields. The remaining differences between the Object Query contact shape and the full v2 contact output are: v2's null custom-field handling, the other_phone_type enum mapping, and per-field projection semantics. Use the public contact fields available in the Object Query REST expansion for standard contact data. For complete field parity with v2 contact output, a supplemental data retrieval strategy is required. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-3."
       },
       "target": {
-        "field": "data[].soldTo",
+        "field": "soldTo",
         "public_type": "object",
         "transform": "Adapt the expanded related object into the mapped v2 shape"
       },
@@ -584,7 +557,7 @@
     {
       "disposition": "confirmed",
       "target": {
-        "field": "data[].defaultPaymentMethod",
+        "field": "defaultPaymentMethod",
         "public_type": "object",
         "transform": "Adapt the expanded related object into the mapped v2 shape; request expand[]=defaultpaymentmethod to populate this field"
       },
@@ -598,7 +571,7 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related subscriptions rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93145. To list subscriptions for this account independently, use the subscriptions list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].subscriptions",
+        "field": "subscriptions",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
@@ -612,7 +585,7 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related paymentMethods rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93173. To list payment methods for this account independently, use the payment methods list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].paymentMethods",
+        "field": "paymentMethods",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
@@ -626,7 +599,7 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related payments rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93149. To list payments for this account independently, use the payments list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].payments",
+        "field": "payments",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
@@ -640,7 +613,7 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related usages rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93169. To list usage records for this account independently, use the usage list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].usages",
+        "field": "usages",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
@@ -654,7 +627,7 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related creditMemos rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93157. To list credit memos for this account independently, use the credit memos list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].creditMemos",
+        "field": "creditMemos",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
@@ -668,7 +641,7 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related invoices rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93165. To list invoices for this account independently, use the invoices list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].invoices",
+        "field": "invoices",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
@@ -682,32 +655,12 @@
         "note": "The public API does not let you control paging for this part of the response. The public API returns the related debitMemos rows as a plain array with no per-parent page size or cursor control. v2 returns an object {data: [...], next_page} with an independent continuation. You cannot page through the related rows per parent via public REST yaml:93161. To list debit memos for this account independently, use the debit memos list operation with a filter on account_id. No vetted GraphQL example is available."
       },
       "target": {
-        "field": "data[].debitMemos",
+        "field": "debitMemos",
         "public_type": "array",
         "transform": "Adapt related rows and wrap as {data}; obtain related continuation independently"
       },
       "v2": "debit_memos",
       "v2_type": "object"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "field": "nextPage",
-        "public_type": "string",
-        "transform": "Read the public nextPage value; pass it unchanged as the cursor parameter of the same operation; absent or null means there is no further page"
-      },
-      "v2": "next_page",
-      "v2_type": "string"
-    },
-    {
-      "disposition": "confirmed",
-      "target": {
-        "field": "data",
-        "public_type": "array",
-        "transform": "Adapt each row into the mapped v2 shape; row fields are mapped by their own entries"
-      },
-      "v2": "data",
-      "v2_type": "array"
     },
     {
       "computed_from": [
@@ -728,29 +681,100 @@
       "v2": "custom_objects"
     },
     {
+      "computed_from": [
+        "id",
+        "created_time",
+        "updated_time",
+        "created_by_id",
+        "updated_by_id",
+        "account_number",
+        "auto_pay",
+        "batch",
+        "bill_cycle_day",
+        "bill_to_id",
+        "sold_to_id",
+        "communication_profile_id",
+        "crm_id",
+        "default_payment_method_id",
+        "name",
+        "description",
+        "parent_account_id",
+        "payment_gateway",
+        "payment_terms",
+        "sequence_set_id",
+        "currency",
+        "sales_rep",
+        "enabled",
+        "remaining_debit_memo_balance",
+        "remaining_invoice_balance",
+        "remaining_credit_memo_balance",
+        "remaining_payment_balance",
+        "organization_id",
+        "tax_identifier.id",
+        "billing_document_settings.additional_email",
+        "billing_document_settings.credit_memo_template_id",
+        "billing_document_settings.debit_memo_template_id",
+        "billing_document_settings.invoice_template_id",
+        "billing_document_settings.email_documents",
+        "billing_document_settings.print_documents",
+        "tax_certificate.company_code",
+        "tax_certificate.description",
+        "tax_certificate.end_date",
+        "tax_certificate.id",
+        "tax_certificate.issuing_jurisdiction",
+        "tax_certificate.start_date",
+        "tax_certificate.state",
+        "tax_certificate.entity_use_code",
+        "tax_certificate.tax_identifier",
+        "bill_to",
+        "sold_to",
+        "default_payment_method",
+        "subscriptions",
+        "payment_methods",
+        "payments",
+        "usage_records",
+        "credit_memos",
+        "invoices",
+        "debit_memos"
+      ],
+      "disposition": "not_on_route",
+      "pointer": null,
+      "v2": "(whole body)"
+    },
+    {
       "disposition": "confirmed",
       "target": {
-        "field": "data[]",
-        "public_type": "object",
-        "transform": "For each row of `data[]` in the successful JSON response, build the `custom_fields` object. Always build the object: it is `{}` when the row has no custom fields. Use the `customFields` array when the row has one, otherwise the `custom_fields` array; turn each `{key, value, type}` entry into `key: value` (when a key appears more than once, the last entry wins). Then convert `long` and `number` values to numbers, convert `boolean` values to true or false, and leave other types unchanged; null values stay null. If the row has neither array, collect every property whose name ends in `__c` into the object; an empty array gives `{}` and the `__c` properties are then not used. Include `custom_fields` only when it was requested."
+        "source": {
+          "kind": "response_body"
+        },
+        "transform": "Take the record from the operation's successful JSON response and build the `custom_fields` object. Always build the object: it is `{}` when the row has no custom fields. Use the `customFields` array when the row has one, otherwise the `custom_fields` array; turn each `{key, value, type}` entry into `key: value` (when a key appears more than once, the last entry wins). Then convert `long` and `number` values to numbers, convert `boolean` values to true or false, and leave other types unchanged; null values stay null. If the row has neither array, collect every property whose name ends in `__c` into the object; an empty array gives `{}` and the `__c` properties are then not used. Include `custom_fields` only when it was requested."
       },
       "v2": "custom_fields",
       "v2_type": "object"
     }
   ],
-  "route": "public_oq",
   "steps": [
     {
       "method": "GET",
-      "operation": "queryAccounts",
-      "path": "/object-query/accounts",
+      "operation": "queryAccountByKey",
+      "path": "/object-query/accounts/{key}",
       "step": "s1"
     }
   ],
   "unsupported": [
     {
+      "kind": "not_supported_public",
+      "note": "This is not supported by the public APIs. The public get-by-key operation returns a single record identified by the key in the path and accepts no page size or filter parameter. Use the list operation with filter[] to filter accounts by criteria. No vetted GraphQL example is available.",
+      "v2": "(implicit) page size"
+    },
+    {
+      "kind": "not_supported_public",
+      "note": "This is not supported by the public APIs. The public get-by-key operation returns a single record identified by the key in the path and accepts no page size or filter parameter. Use the list operation with filter[] to filter accounts by criteria. No vetted GraphQL example is available.",
+      "v2": "filter[], page_size (declared in v2 swagger for this route)"
+    },
+    {
       "kind": "header_not_supported",
-      "note": "The public APIs do not accept this header. The v2 API accepted the x-custom-auth and zuora-cache-enabled request headers; neither header has a public equivalent. The account list route did not wire a cache handler, so zuora-cache-enabled had no effect on this operation. The public APIs authenticate via a bearer token in the Authorization header and optionally accept zuora-entity-ids to scope the request to an entity and zuora-track-id for request tracing. Send the OAuth bearer token in the Authorization header. Pass zuora-entity-ids to scope the request to a specific entity, or zuora-track-id for request tracing. Do not send zuora-cache-enabled; the public APIs have no such header. No vetted GraphQL example is available.",
+      "note": "The public APIs do not accept this header. The v2 API accepted the x-custom-auth and zuora-cache-enabled request headers; neither header has a public equivalent. When zuora-cache-enabled was set, v2 could serve a cached result for this account get operation. The public APIs have no zuora-cache-enabled header; results are always read live. The public APIs authenticate via a bearer token in the Authorization header and optionally accept zuora-entity-ids to scope the request to an entity and zuora-track-id for request tracing. Send the OAuth bearer token in the Authorization header. Pass zuora-entity-ids to scope the request to a specific entity, or zuora-track-id for request tracing. Do not send zuora-cache-enabled; the public APIs have no such header and always return current results. No vetted GraphQL example is available.",
       "v2": "headers"
     }
   ]

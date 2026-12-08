@@ -131,6 +131,26 @@
       "url_regex_notes": "Matches an optional /v2 prefix, then the path; templated segments match a literal id, ${...}, {...}, %s, or a quoted-concatenation `\"+id+\"`; trailing path segments or a / after the match are not matched, so /subscriptions does not match /subscriptions/{id} and /subscriptions/{id} does not match .../versions. A trailing slash and the query string are not part of the match. Does not match URLs built from a base-URL variable alone."
     },
     {
+      "card_id": "orders.get",
+      "method": "GET",
+      "operationId": "getOrder",
+      "path": "/orders/{order_id}",
+      "sdk_methods": {
+        "java": {
+          "accessor": "orders",
+          "method": "zuoraClient.orders().getOrder(...)",
+          "methods": [
+            "getOrder",
+            "getOrderWithHttpInfo",
+            "get"
+          ]
+        }
+      },
+      "url_regex": "(?<!/v1)(?<!/object-query)(?:/v2)?/orders/(?:\\$\\{[^}]*\\}|#\\{[^}]*\\}|\\{[^}]*\\}|%s|[^/\\s\\\"'`?#{}$]+|[\"'`]\\s*\\+\\s*[^+]+?\\s*\\+\\s*[\"'`]|[\"'`]\\s*\\.\\s*[^.;]+?\\s*\\.\\s*[\"'`]|[\"'`]\\s*[+.]\\s*[A-Za-z_$][^\\s\"'`,;()+]*(?:\\([^)\\n]*\\))?(?!\\s*[+.]\\s*[\"'`]\\s*/)(?![\\w$(.]))(?![A-Za-z0-9_\\-/])",
+      "url_regex_flags": "i",
+      "url_regex_notes": "Matches an optional /v2 prefix, then the path (not when preceded by /v1 or /object-query, which are the public replacements); templated segments match a literal id, ${...}, {...}, %s, a Ruby `#{...}`, or a concatenated expression in the common styles (`\"+id+\"`, `\"+id`, PHP `' . $id`); trailing path segments or a / after the match are not matched, so /subscriptions does not match /subscriptions/{id} and /subscriptions/{id} does not match .../versions. A trailing slash and the query string are not part of the match. Does not match URLs built from a base-URL variable alone."
+    },
+    {
       "card_id": "subscriptions.list",
       "method": "GET",
       "operationId": "getSubscriptions",
@@ -168,6 +188,25 @@
       "url_regex": "(?:/v2)?/subscriptions/(?:\\$\\{[^}]*\\}|#\\{[^}]*\\}|\\{[^}]*\\}|%s|[^/\\s\\\"'`?#{}$]+|[\"'`]\\s*\\+\\s*[^+]+?\\s*\\+\\s*[\"'`]|[\"'`]\\s*\\.\\s*[^.;]+?\\s*\\.\\s*[\"'`]|[\"'`]\\s*[+.]\\s*[A-Za-z_$][^\\s\"'`,;()+]*(?:\\([^)\\n]*\\))?(?!\\s*[+.]\\s*[\"'`]\\s*/)(?![\\w$(.]))(?![A-Za-z0-9_\\-/])",
       "url_regex_flags": "i",
       "url_regex_notes": "Matches an optional /v2 prefix, then the path; templated segments match a literal id, ${...}, {...}, %s, a Ruby `#{...}`, or a concatenated expression in the common styles (`\"+id+\"`, `\"+id`, PHP `' . $id`); trailing path segments or a / after the match are not matched, so /subscriptions does not match /subscriptions/{id} and /subscriptions/{id} does not match .../versions. A trailing slash and the query string are not part of the match. Does not match URLs built from a base-URL variable alone."
+    },
+    {
+      "card_id": "subscriptions.patch",
+      "method": "PATCH",
+      "operationId": "patchSubscription",
+      "path": "/subscriptions/{subscription_id}",
+      "sdk_methods": {
+        "java": {
+          "accessor": "subscriptions",
+          "method": "zuoraClient.subscriptions().patchSubscription(...)",
+          "methods": [
+            "patchSubscription",
+            "patchSubscriptionWithHttpInfo"
+          ]
+        }
+      },
+      "url_regex": "(?:/v2)?/subscriptions/(?:\\$\\{[^}]*\\}|#\\{[^}]*\\}|\\{[^}]*\\}|%s|[^/\\s\\\"'`?#{}$]+|[\"'`]\\s*\\+\\s*[^+]+?\\s*\\+\\s*[\"'`]|[\"'`]\\s*\\.\\s*[^.;]+?\\s*\\.\\s*[\"'`]|[\"'`]\\s*[+.]\\s*[A-Za-z_$][^\\s\"'`,;()+]*(?:\\([^)\\n]*\\))?(?!\\s*[+.]\\s*[\"'`]\\s*/)(?![\\w$(.]))(?![A-Za-z0-9_\\-/])",
+      "url_regex_flags": "i",
+      "url_regex_notes": "Same URL as subscriptions.get: the card is chosen by the HTTP method the scanner reads near the URL (PATCH here; a site with no method hint goes to subscriptions.get). The Java SDK method names are assumed from the operation id (patchSubscription), not confirmed in a v2 SDK."
     },
     {
       "card_id": "subscriptions.versions",

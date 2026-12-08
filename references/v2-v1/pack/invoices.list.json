@@ -526,7 +526,6 @@
       "v2_type": "object"
     }
   ],
-  "route": "public_oq",
   "steps": [
     {
       "method": "GET",
@@ -535,11 +534,13 @@
       "step": "s1"
     },
     {
-      "linked_by": {
-        "from_field": "data[].soldToContactId",
-        "from_step": "s1",
-        "param": "key"
-      },
+      "inputs": [
+        {
+          "from_field": "data[].soldToContactId",
+          "from_step": "s1",
+          "param": "key"
+        }
+      ],
       "method": "GET",
       "operation": "queryContactByKey",
       "path": "/object-query/contacts/{key}",

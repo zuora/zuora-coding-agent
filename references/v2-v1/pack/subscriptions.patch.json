@@ -1,0 +1,245 @@
+{
+  "errors": {
+    "by_step": {
+      "s2": {
+        "body": "HTTP 200 with the common response {success: false, reasons: [{code, message}]} for a bad request (observed on a test tenant: an undefined custom field key, a body key other than customFields, a subscription number that does not exist, a value longer than the field allows); success true on a good one. A missing or invalid token answers as on the read. The statuses 401 and 403 are from the reference and were not observed. A caller that checks only the HTTP status will miss every failure of this call.",
+        "retry_signal": "not documented"
+      }
+    },
+    "cases": [
+      {
+        "migration_note": "Handle the 404 of the read before the write, then check the success flag of the update: its failures arrive with HTTP 200.",
+        "public_oq": "The read in step s1 answers 404 (observed) with {\"error\":{\"code\":10404001,\"message\":\"Unknown business object '<key>'\"}} when no subscription matches. The update step, given a number with no subscription, answers HTTP 200 (observed) with {success: false, reasons: [{code: 58660020, message: \"Subscription is not found by Id or Name;\"}]}.",
+        "situation": "not_found",
+        "v2": "404 type=not_found, code=resource_not_found, parameter=id when the subscription key does not match any record (the update first reads the subscription)"
+      },
+      {
+        "migration_note": "Check success and parse reasons[] of the update response whatever the HTTP status; the read keeps the error wrapper shape.",
+        "public_oq": "The update answers HTTP 200 (observed) with the common response {success: false, reasons: [{code, message}]}: a custom field key that is not defined answers code 58630120 \"Invalid custom fields: '<key>'.\", and a body key that is not customFields answers code 58630121 \"Invalid parameter(s): '<key>'.\" The read answers 400 with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}.",
+        "situation": "invalid_filter_or_enum",
+        "v2": "400 type=bad_request when the body fails validation; a bad_request error with code parameters_exclusive when bill_to_id, sold_to_id, payment_terms or billing_document_settings are sent without terms, an account or renew"
+      },
+      {
+        "migration_note": "Remove any paging parameter before the calls.",
+        "public_oq": "not applicable",
+        "situation": "invalid_page_size_or_cursor",
+        "v2": "not applicable: the update takes no page size or cursor (page_size and filter are declared in the v2 schema for this route but have no effect)"
+      },
+      {
+        "migration_note": "Pass the id or number to the read; use the number it returns for the update.",
+        "public_oq": "The read treats a non-32-hex key as a subscription number; with no match it answers 404 (observed). The update takes the number the read returned.",
+        "situation": "malformed_identifier",
+        "v2": "A non-32-hex subscription_id is treated as a subscription number and routed to a name lookup, not rejected; no 400 is returned for a malformed identifier"
+      },
+      {
+        "migration_note": "Send the same bearer token on both calls.",
+        "public_oq": "400 {\"message\":\"No bearer token\"} when the Authorization header is absent; 401 {\"message\":\"Authentication error\"} when the token is invalid (observed on the read); the update answers 401 and 403 per the reference, with bodies not observed. Errors the update finds in the request itself arrive as HTTP 200 with success false.",
+        "situation": "authorization_failure",
+        "v2": "401 type=unauthorized when the upstream rejects the request"
+      },
+      {
+        "migration_note": "The update sets the given values, so repeating it with the same body should give the same result; this is not documented, so read the field back before repeating a write after a failure.",
+        "public_oq": "not documented for either call",
+        "situation": "server_error_retry",
+        "v2": "500, type internal_server_error, retryable false"
+      }
+    ],
+    "route": {
+      "body": "4xx and 5xx errors are wrapped as {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}. A missing bearer token answers 400 {\"message\":\"No bearer token\"}. An invalid token answers 401 {\"message\":\"Authentication error\"}. An invalid cursor answers 500 (observed) with {\"errors\":[{\"message\":\"<string>\"}]}. These status codes and shapes are observed; the API reference documents only selected 4xx and 500 responses.",
+      "retry_signal": "not documented"
+    },
+    "v2": {
+      "body": "{ type, retryable, errors: [ { code, message, parameter } ] } with HTTP status derived from the error type",
+      "retry_signal": "retryable flag in the response body; always false for Object Query errors"
+    }
+  },
+  "id": "subscriptions.patch",
+  "variants": [
+    {
+      "applies_when": {
+        "body_keys_only": [
+          "custom_fields",
+          "description",
+          "invoice_separately",
+          "start_on"
+        ],
+        "note": "The PATCH body has only keys that v2 updates in place: custom_fields, description, invoice_separately and start_on (it need not have all of them). Only custom_fields has a documented in-place public call; description, invoice_separately and start_on are listed under unsupported with what the public API offers instead. A body with any other key matches an order variant: order-action keys (terms, accounts, plan changes, renew, pause, cancel, resume) create an order in v2, and bill_to_id, sold_to_id, payment_terms and billing_document_settings alone are rejected by v2."
+      },
+      "id": "custom_fields",
+      "request": [
+        {
+          "disposition": "confirmed",
+          "target": {
+            "in": "path",
+            "param": "key",
+            "step": "s1",
+            "transform": "Pass the subscription_id value as the key path parameter; if the value is a 32-character hexadecimal string it is treated as the record ID, otherwise it is treated as the subscription number"
+          },
+          "v2": "subscription_id (path)"
+        },
+        {
+          "disposition": "confirmed",
+          "target": {
+            "in": "body",
+            "param": "customFields",
+            "step": "s2",
+            "transform": "Send the object of custom field name to value as customFields, with the names as the public API names them (each ends in __c). The call updates the current version of the subscription in place and does not create a new version (observed on a test tenant: same id and version). A null value clears the field, an empty string stores an empty value, and a value longer than the field allows is rejected. The values read back on the Object Query subscription as top-level fields named like the custom field."
+          },
+          "v2": "custom_fields"
+        }
+      ],
+      "response": [
+        {
+          "disposition": "confirmed",
+          "target": {
+            "field": "name",
+            "public_type": "string",
+            "step": "s1",
+            "transform": "The number is read in step s1 (the subscription is looked up by key to get it); the update returns no number"
+          },
+          "v2": "subscription_number",
+          "v2_type": "string"
+        }
+      ],
+      "steps": [
+        {
+          "method": "GET",
+          "operation": "querySubscriptionByKey",
+          "path": "/object-query/subscriptions/{key}",
+          "step": "s1"
+        },
+        {
+          "api": "v1_rest",
+          "inputs": [
+            {
+              "from_field": "name",
+              "from_step": "s1",
+              "param": "subscriptionNumber"
+            }
+          ],
+          "method": "PUT",
+          "operation": "UpdateSubscriptionCustomFields",
+          "path": "/v1/subscriptions/{subscriptionNumber}/customFields",
+          "step": "s2"
+        }
+      ],
+      "then_read": "subscriptions.get",
+      "unsupported": [
+        {
+          "kind": "differs_from_v2",
+          "note": "The public API behaves differently from v2 here. v2 returned the updated subscription. The public custom-fields call returns only success, reasons and ids of the request, not the subscription. Read the subscription again with the subscriptions.get card after the update, with the expand and fields the caller used (then_read). No vetted GraphQL example is available.",
+          "v2": "subscription"
+        },
+        {
+          "kind": "handled_implicitly",
+          "note": "The public API handles this without an extra parameter. v2 returned the updated subscription with the expands the caller asked for. The public update returns no subscription. Send it on the subscriptions.get read that follows the update (then_read). No vetted GraphQL example is available.",
+          "v2": "expand[]"
+        },
+        {
+          "kind": "handled_implicitly",
+          "note": "The public API handles this without an extra parameter. v2 returned the updated subscription narrowed to the fields the caller asked for. The public update returns no subscription. Send it on the subscriptions.get read that follows the update (then_read). No vetted GraphQL example is available.",
+          "v2": "<object>.fields[] (subscription.fields[], subscription_plans.fields[], account.fields[], ...)"
+        },
+        {
+          "kind": "not_supported_public",
+          "note": "This is not supported by the public APIs. The public get-by-key operation returns a single record identified by the key in the path and accepts no page size or filter parameter. Use the list operation with filter[] to filter subscriptions by criteria. No vetted GraphQL example is available.",
+          "v2": "filter[], page_size (declared in v2 swagger for this route)"
+        },
+        {
+          "kind": "header_not_supported",
+          "note": "The public APIs do not accept this header. The v2 API accepted the x-custom-auth and zuora-cache-enabled request headers; neither header has a public equivalent. The subscription update did not use the cache. The public APIs authenticate via a bearer token in the Authorization header and optionally accept zuora-entity-ids to scope the request to an entity and zuora-track-id for request tracing. Send the OAuth bearer token in the Authorization header. Pass zuora-entity-ids to scope the request to a specific entity, or zuora-track-id for request tracing. Do not send zuora-cache-enabled; the public APIs have no such header. No vetted GraphQL example is available.",
+          "v2": "headers"
+        },
+        {
+          "kind": "differs_from_v2",
+          "note": "The public API behaves differently from v2 here. v2 updated the subscription notes in place, together with the custom fields. The public custom-fields call updates custom fields only. The public update call PUT /v1/subscriptions/{subscription-key} accepts notes, but it creates a new subscription version and carries billing options. Use the update call only if a new version is acceptable, and send no billing options. Otherwise leave the notes unchanged. No vetted GraphQL example is available.",
+          "v2": "description"
+        },
+        {
+          "kind": "differs_from_v2",
+          "note": "The public API behaves differently from v2 here. v2 updated invoice_separately in place. The public custom-fields call does not carry it. The public update call PUT /v1/subscriptions/{subscription-key} accepts invoiceSeparately, but it creates a new subscription version and carries billing options. Use the update call only if a new version is acceptable, and send no billing options. No vetted GraphQL example is available.",
+          "v2": "invoice_separately"
+        },
+        {
+          "kind": "not_supported_public",
+          "note": "This is not supported by the public APIs. v2 updated the contract effective, customer acceptance and service activation dates in place. No public call updates them in place. The Orders API sets them as the trigger dates of an order action, which creates an order and a new version. This is a different operation, not an equivalent. Decide with the customer whether an order is acceptable. No vetted GraphQL example is available.",
+          "v2": "start_on"
+        }
+      ]
+    },
+    {
+      "applies_when": {
+        "body_keys_any": [
+          "add_subscription_plans",
+          "remove_subscription_plans",
+          "replace_subscription_plans",
+          "update_subscription_plans"
+        ],
+        "note": "The body adds, removes, replaces or updates subscription plans."
+      },
+      "covers_v2": [
+        "add_subscription_plans",
+        "remove_subscription_plans",
+        "replace_subscription_plans",
+        "update_subscription_plans"
+      ],
+      "id": "order_plans",
+      "note": "v2 creates an order (POST /v1/orders) and a new subscription version for plan changes. Not covered yet: the Orders API mapping is a separate piece of work.",
+      "status": "not_covered"
+    },
+    {
+      "applies_when": {
+        "body_keys_any": [
+          "terms",
+          "account_id",
+          "account_number",
+          "invoice_owner_account_id",
+          "invoice_owner_account_number",
+          "bill_to_id",
+          "sold_to_id",
+          "payment_terms",
+          "billing_document_settings",
+          "change_reason"
+        ],
+        "note": "The body changes the terms or the account or invoice owner account, or sets billing contacts, payment terms or billing document settings."
+      },
+      "covers_v2": [
+        "terms",
+        "account_id",
+        "account_number",
+        "invoice_owner_account_id",
+        "invoice_owner_account_number",
+        "bill_to_id",
+        "sold_to_id",
+        "payment_terms",
+        "billing_document_settings",
+        "change_reason"
+      ],
+      "id": "order_terms_and_accounts",
+      "note": "v2 creates an order (POST /v1/orders) and a new subscription version when terms or accounts change, and rejects bill_to_id, sold_to_id, payment_terms and billing_document_settings on their own. Not covered yet.",
+      "status": "not_covered"
+    },
+    {
+      "applies_when": {
+        "body_keys_any": [
+          "renew",
+          "renewals",
+          "pause",
+          "cancel",
+          "resume"
+        ],
+        "note": "The body renews, pauses, cancels or resumes the subscription."
+      },
+      "covers_v2": [
+        "renew",
+        "renewals",
+        "pause",
+        "cancel",
+        "resume"
+      ],
+      "id": "order_renew_pause_cancel_resume",
+      "note": "v2 creates an order (POST /v1/orders) and a new subscription version for renew, pause, cancel and resume. Not covered yet. The separate v2 cancel and uncancel operations are other cards.",
+      "status": "not_covered"
+    }
+  ]
+}

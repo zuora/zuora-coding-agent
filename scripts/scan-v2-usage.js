@@ -28,6 +28,21 @@
  *   - new ZuoraClient( is classified by imports: only a direct-v2-client construction risk
  *     when the file imports com.zuora.sdk.ZuoraClient (not just com.zuora.ZuoraClient).
  *
+ * HTTP method and URL matches:
+ *   - The HTTP method of a URL site is read from the nearest line of the window (the match line, then one line before,
+ *     one after, two before, two after, three before); a hint on a nearer line beats one further away. On the
+ *     match line the call that wraps the URL wins: the nearest hint before the URL whose call is still open at the URL;
+ *     on a neighbouring line a specific hint (requests.patch, axios.patch, HttpMethod.PATCH, -X PATCH, PatchAsync ...) beats
+ *     a generic ".verb(" (a dictionary get( is not an HTTP call).
+ *   - When one path has cards of different methods (for example GET and PATCH /subscriptions/{id}), the detected
+ *     method picks the card whose detection entry has that method; a tie on the path goes to the GET entry whatever the
+ *     order of the entries. With no card for the detected method the site keeps its card and gets the
+ *     non_get_method note.
+ *
+ * Other site notes:
+ *   - comma_joined_expand: a string literal near the call joins expand values (`expand=a,b`, `"expand": "a,b"`); the
+ *     public API wants one expand[] per value.
+ *
  * Derived SDK match notes:
  *   - Derived detection is controlled by detect_from_operation_id flag in patterns file.
  *     When false (default), only Java exact matching is used; other languages are URL-only.
@@ -143,6 +158,7 @@ const JAVA_ACCESSOR_TO_API_CLASS = {
   accounts:         ["AccountsApi"],
   invoices:         ["InvoicesApi"],
   invoiceItems:     ["InvoiceItemsApi"],
+  orders:           ["OrdersApi"],
   billingDocuments: ["BillingDocumentsApi"],
   subscriptions:    ["SubscriptionsApi"],
 };
@@ -217,11 +233,21 @@ function deriveSdkNames(operationId, language) {
 
 // Patterns for detecting HTTP methods near a match
 const HTTP_METHOD_HINTS = [
-  { re: /\.get\s*\(/i, method: "GET" },
-  { re: /\.post\s*\(/i, method: "POST" },
-  { re: /\.put\s*\(/i, method: "PUT" },
-  { re: /\.patch\s*\(/i, method: "PATCH" },
-  { re: /\.delete\s*\(/i, method: "DELETE" },
+  { re: /\.get\s*\(/i, method: "GET", generic: true },
+  { re: /\.post\s*\(/i, method: "POST", generic: true },
+  { re: /\.put\s*\(/i, method: "PUT", generic: true },
+  { re: /\.patch\s*\(/i, method: "PATCH", generic: true },
+  { re: /\.delete\s*\(/i, method: "DELETE", generic: true },
+  // A bare helper call (Go, Ruby, PHP, Python wrappers: patch("/v2/...", body)) is generic like ".verb(".
+  { re: /(?<![\w.$>])post\s*\(/i, method: "POST", generic: true },
+  { re: /(?<![\w.$>])put\s*\(/i, method: "PUT", generic: true },
+  { re: /(?<![\w.$>])patch\s*\(/i, method: "PATCH", generic: true },
+  { re: /(?<![\w.$>])delete\s*\(/i, method: "DELETE", generic: true },
+  { re: /->\s*(post|put|patch|delete)\s*\(/i, method: null, generic: true, fromGroup: true },
+  { re: /http\.Method(Get|Post|Put|Patch|Delete)\b/, method: null, fromGroup: true },
+  { re: /NewRequest(?:WithContext)?\s*\(\s*(?:ctx\s*,\s*)?["'](GET|POST|PUT|PATCH|DELETE)["']/, method: null, fromGroup: true },
+  { re: /Net::HTTP::(Get|Post|Put|Patch|Delete)\b/, method: null, fromGroup: true },
+  { re: /CURLOPT_CUSTOMREQUEST\s*,\s*["'](GET|POST|PUT|PATCH|DELETE)["']/i, method: null, fromGroup: true },
   { re: /axios\.get\b/i, method: "GET" },
   { re: /axios\.post\b/i, method: "POST" },
   { re: /axios\.put\b/i, method: "PUT" },
@@ -577,7 +603,7 @@ function matchesMethodContinuation(trimmedLine) {
  * Returns best match or null.
  * Guards:
  *   - Never match xxxApi() accessors (v1 unified client methods like accountsApi())
- *   - billingDocuments().get( is not one of the nine operations
+ *   - billingDocuments().get( is not one of the pack operations
  *   - Comment lines are not matched
  *   - Only fires when hasJavaV2Context is true
  *
@@ -610,7 +636,7 @@ function matchJavaLine(line, javaAccessorChains, varToAccessor, javaTypedVarInfo
   for (const chain of javaAccessorChains) {
     const m = chain.compiledChainRe.exec(line);
     if (m) {
-      // Guard: billingDocuments().get( is not one of the nine
+      // Guard: billingDocuments().get( is not one of the pack operations
       if (chain.accessorName === "billingDocuments" && chain.methodName === "get") {
         continue;
       }
@@ -675,7 +701,7 @@ function matchJavaLine(line, javaAccessorChains, varToAccessor, javaTypedVarInfo
         if (tvInfo.accessor !== accessorName) continue;
 
         for (const methodName of tvInfo.methods) {
-          // Guard: billingDocuments typed var + get is not one of the nine
+          // Guard: billingDocuments typed var + get is not one of the pack operations
           if (accessorName === "billingDocuments" && methodName === "get") continue;
 
           const varEsc = varName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -832,15 +858,80 @@ function detectLanguage(filePath) {
  * Look in the match line and up to 3 previous lines for HTTP method hints.
  * Returns "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | null
  */
-function detectHttpMethod(lines, matchLineIdx) {
-  // Look at the match line, 3 lines before, and 2 lines after (common pattern: url = ...\nclient.post(url))
-  const start = Math.max(0, matchLineIdx - 3);
-  const end = Math.min(lines.length - 1, matchLineIdx + 2);
-  const context = lines.slice(start, end + 1).join("\n");
-  for (const { re, method } of HTTP_METHOD_HINTS) {
-    if (re.test(context)) return method;
+function detectHttpMethod(lines, matchLineIdx, matchCol) {
+  // Look at the match line, 3 lines before and 2 lines after (common pattern: url = ...\nclient.post(url)).
+  // The nearest line wins (the match line first, then one line before, one after, and so on), so a get helper two lines
+  // above a patch call does not decide the method of the patch site.
+  const offsets = [0, -1, 1, -2, 2, -3];
+  for (const off of offsets) {
+    const idx = matchLineIdx + off;
+    if (idx < 0 || idx > lines.length - 1) continue;
+    const method = methodOnLine(lines[idx], off === 0 ? matchCol : undefined);
+    if (method) return method;
   }
   return null;
+}
+
+// The method named on one line. Every hint is collected with its position. With the URL column known, the call that wraps
+// the URL is the nearest hint before it whose call is still open at the URL (a closed call such as `x = cfg.get("k");` before
+// `url = ...` does not count); a hint after the URL is read only when none is before (the URL on one line, the call on the
+// same line after it, as in `url = ...; r = requests.patch(url)`), the specific ones first. Without the column (a
+// neighbouring line) a specific hint beats a generic ".verb(" (a dictionary get( is not an HTTP call), and the first on the
+// line wins.
+function callIsOpenAt(line, hit, col) {
+  // hit.consumedParen: the hint's own text already ended with "(".
+  let depth = hit.consumedParen ? 1 : 0;
+  let started = hit.consumedParen;
+  for (let k = hit.end; k < col && k < line.length; k++) {
+    const ch = line[k];
+    if (ch === "(") { depth++; started = true; }
+    else if (ch === ")") { depth--; if (started && depth <= 0) return false; }
+  }
+  return true;
+}
+
+function methodOnLine(line, col) {
+  const hits = [];
+  for (const { re, method, generic } of HTTP_METHOD_HINTS) {
+    const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+    let m;
+    while ((m = g.exec(line)) !== null) {
+      const named = method || String(m[1] || "").toUpperCase();
+      if (named) hits.push({ method: named, index: m.index, end: m.index + m[0].length, generic: !!generic, consumedParen: m[0].endsWith("(") });
+      if (m[0].length === 0) g.lastIndex++;
+    }
+  }
+  if (!hits.length) return null;
+  const firstOf = (list) => list.slice().sort((x, y) => x.index - y.index)[0];
+  if (typeof col === "number") {
+    const before = hits.filter((h) => h.index <= col && callIsOpenAt(line, h, col)).sort((x, y) => y.index - x.index)[0];
+    if (before) return before.method;
+    const after = hits.filter((h) => h.index > col);
+    const specificAfter = after.filter((h) => !h.generic);
+    if (specificAfter.length) return firstOf(specificAfter).method;
+    if (after.length) return firstOf(after).method;
+    return null;
+  }
+  const specific = hits.filter((h) => !h.generic);
+  return firstOf(specific.length ? specific : hits).method;
+}
+
+// A site found by URL is first assigned to the longest matching path. When the same path belongs to cards of different
+// HTTP methods (for example GET and PATCH /subscriptions/{id}), the detected method picks the card whose entry has that
+// method. With no card for the detected method the site keeps its card and the non_get_method note applies.
+function methodAwareMatch(match, httpMethod, line, compiledEntries) {
+  if (!match || match.evidence !== "url_regex" || !httpMethod) return match;
+  const entryMethod = (match.entry.method || "GET").toUpperCase();
+  if (entryMethod === httpMethod) return match;
+  for (const alt of compiledEntries) {
+    if (alt === match.entry || (alt.method || "GET").toUpperCase() !== httpMethod || !alt.compiledRe) continue;
+    alt.compiledRe.lastIndex = 0;
+    const m = alt.compiledRe.exec(line);
+    if (m && m.index === match.matchIndex && m[0] === match.matchedText) {
+      return { entry: alt, matchedText: m[0], matchIndex: m.index, evidence: "url_regex", derived: false };
+    }
+  }
+  return match;
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,7 +1190,10 @@ function matchLine(line, compiledEntries, language, pathPrefix, hasSdkContext, j
       const m = entry.compiledRe.exec(line);
       if (m) {
         const score = pathLen;
-        if (score > bestScore) {
+        const isGet = !entry.method || String(entry.method).toUpperCase() === "GET";
+        const bestIsGet = !bestMatch || !bestMatch.entry.method || String(bestMatch.entry.method).toUpperCase() === "GET";
+        // A tie on the path goes to the GET entry, whatever the order of the entries in the file.
+        if (score > bestScore || (score === bestScore && isGet && !bestIsGet)) {
           bestScore = score;
           bestMatch = {
             entry,
@@ -1351,6 +1445,17 @@ function isBinaryFile(buf) {
 // ---------------------------------------------------------------------------
 
 /**
+ * True when the lines near a call join several expand values into one string, as in `expand=account,bill_to` or
+ * `"expand": "account,bill_to"` (string-literal forms only; a list of values is fine). The public API wants one
+ * expand[] per value, so the migration must split the value.
+ */
+const COMMA_EXPAND_URL = /expand(?:%5B%5D|\[\])?=[a-z_.]+(?:(?:,|%2C)(?:\s|%20)*[a-z_.]+)+/i;
+const COMMA_EXPAND_KEY = /["']expand(?:\[\])?["']\s*(?::|=>|=|,)\s*["'][a-z_.]+(?:\s*,\s*[a-z_.]+)+["']/i;
+function hasCommaJoinedExpand(lines) {
+  return lines.some((l) => COMMA_EXPAND_URL.test(l) || COMMA_EXPAND_KEY.test(l));
+}
+
+/**
  * Scan a text string for v2 usage.
  *
  * @param {string} text - file contents
@@ -1419,7 +1524,10 @@ function scanText(text, relPath, patterns, contextLines) {
 
     // URL/SDK match — pass hasSdkContext so derived patterns are only tried
     // in files with a Zuora SDK import/reference.
-    const match = matchLine(line, patterns.compiledEntries, language, patterns.pathPrefix, hasSdkContext, javaMatch);
+    let match = matchLine(line, patterns.compiledEntries, language, patterns.pathPrefix, hasSdkContext, javaMatch);
+    if (match && match.evidence === "url_regex") {
+      match = methodAwareMatch(match, detectHttpMethod(lines, i, match.matchIndex), line, patterns.compiledEntries);
+    }
     if (match) {
       const rawMatchedText = match.matchedText;
       const matchedText = redact(rawMatchedText);
@@ -1449,7 +1557,7 @@ function scanText(text, relPath, patterns, contextLines) {
       // http_method: for SDK matches, use the entry's method (always GET for v2)
       const httpMethod = (match.evidence === "sdk_method")
         ? (match.entry.method || "GET")
-        : detectHttpMethod(lines, i);
+        : detectHttpMethod(lines, i, match.matchIndex);
 
       const notes = [];
       if (match.derived) {
@@ -1460,6 +1568,10 @@ function scanText(text, relPath, patterns, contextLines) {
         if (packMethod === "GET") {
           notes.push(`non_get_method: this operation is read-only in the pack`);
         }
+      }
+
+      if (hasCommaJoinedExpand(lines.slice(contextStart, contextEnd + 1))) {
+        notes.push("comma_joined_expand: several expand values in one string; send one expand[] per value");
       }
 
       // Column: 1-based index of the match in the line
@@ -1737,7 +1849,7 @@ function main(argv) {
       "  - Accessor-chain: .<accessor>().<method>( e.g. client.accounts().getAccounts(\n" +
       "  - Typed-variable: AccountsApi api = client.accounts(); api.getAccounts(\n" +
       "  - Requires v2 context: com.zuora.sdk import, org.openapitools.client import, or quickStartApi(\n" +
-      "  - billingDocuments().get( is NOT one of the nine operations\n" +
+      "  - billingDocuments().get( is NOT one of the pack operations\n" +
       "  - accountsApi() etc (v1 unified client) are never reported\n\n" +
       "Known limitations:\n" +
       "  - Multi-line URL construction may be missed (scanner reads one line at a time).\n" +

@@ -24,7 +24,7 @@ Before doing any work that requires MCP tools, check whether any `mcp__zuora-mcp
   "mcpServers": {
     "zuora-mcp": {
       "command": "npx",
-      "args": ["-y", "zuora-mcp@latest"],
+      "args": ["-y", "zuora-mcp@1.1.0"],
       "env": {
         "ZUORA_BASE_URL": "<your-base-url>",
         "ZUORA_CLIENT_ID": "<your-client-id>",

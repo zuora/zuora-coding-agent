@@ -51,29 +51,36 @@ Status values: **Likely** = every parameter and field this customer uses has a c
 
 ## Inventory table
 
-| Site ID | File | Line | Pack ID | Route | Call style (raw HTTP, SDK, wrapper, config, export) | Request parameters sent | Response fields read | Confidence |
+| Site ID | File | Line | Pack ID | Public calls | Call style (raw HTTP, SDK, wrapper, config, export) | Request parameters sent | Response fields read | Confidence |
 |---|---|---|---|---|---|---|---|---|
-| S001 | src/Client.java | 42 | accounts.get | public_oq | raw HTTP | expand[]=bill_to | account_number, remaining_invoice_balance | high |
+| S001 | src/Client.java | 42 | accounts.get | 1 | raw HTTP | expand[]=bill_to | account_number, remaining_invoice_balance | high |
 
 ---
 
 ## Migration cards
 
-<!-- One card per distinct v2 operation (pack id and route), however many call sites it has. Left = what the customer uses today, right = what replaces it. -->
+<!-- One card per distinct v2 operation (pack id), however many call sites it has. Left = what the customer uses today, right = what replaces it. -->
 
-### Card {pack_id}: {METHOD /v2/path} → {public route}
+### Card {pack_id}: {METHOD /v2/path} → {N public calls}
 
+{For a card with variants add the line: **Variant:** {variant id}, chosen because the body keys at the site are {keys}. For a not_covered variant: **Variant {id}: not covered yet**, the keys found and the note, and no call sequence or proposed code.}
 **Status:** {Likely / Needs human / Not available in v1} — {one line why}
-**Route:** {route} — {rationale from the pack}
 **Occurrences ({n}):** {file:line, file:line, ...} (details in "Per-site changes")
+
+#### Call sequence
+
+| Step | API, method, path | Runs after | Parallel with | Values passed in | Write |
+|---|---|---|---|---|---|
+
+Calls: {N public calls replace 1 v2 call}. Attachment: {one plain line per chained step, for example "Attach each `s3` record to the `s2` record where `s2.productRatePlanId` = `s3.id`; if none, the field is null", or "single step; nothing to attach"}.
 
 #### Request: what you send today and what replaces it
 
 | v2 parameter (as sent) | Disposition | Public parameter | Transform and notes |
 |---|---|---|---|
 
-Public path and steps: {path(s) from the route file; one v2 call may become several}
-Headers and auth: {only what the route file's unsupported[] notes state}
+Public paths: {path(s) from the card's steps, in call order; one v2 call may become several}
+Headers and auth: {only what the card's unsupported[] notes state}
 Required inputs the old call did not send: {or "none"}
 
 #### Response: what you read today and where it lives now
@@ -81,8 +88,8 @@ Required inputs the old call did not send: {or "none"}
 | v2 field (read by your code) | Disposition | Public field | Transform and notes |
 |---|---|---|---|
 
-v2 response fields your code does not read: {compact list of v2 names from the route file}
-Public response fields on this route that your code does not read today: {compact list of the public field names from the route file; the complete schema is in the API reference}
+v2 response fields your code does not read: {compact list of v2 names from the card}
+Public response fields on these steps that your code does not read today: {compact list of the public field names from the card; the complete schema is in the API reference}
 Computed or unavailable fields: {paid, past_due, ...; derived from which public fields, or not rebuildable}
 
 #### Differences
@@ -97,7 +104,7 @@ Computed or unavailable fields: {paid, past_due, ...; derived from which public 
 
 ## Error handling by route
 
-{One table per route used, with the six situations: not_found, invalid_filter_or_enum, invalid_page_size_or_cursor, malformed_identifier, authorization_failure, server_error_retry. Columns: situation, v2 behavior, route behavior, migration note.}
+{One table per distinct public API used by the cards (the heading is kept for continuity), with the six situations: not_found, invalid_filter_or_enum, invalid_page_size_or_cursor, malformed_identifier, authorization_failure, server_error_retry. Columns: situation, v2 behavior, route behavior, migration note.}
 
 ---
 

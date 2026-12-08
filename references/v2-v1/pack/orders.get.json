@@ -1,0 +1,609 @@
+{
+  "errors": {
+    "cases": [
+      {
+        "migration_note": "v2 returns 404 with a structured errors array; the public Object Query route returns 404 with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}. If the first call returns no order, do not make the v1 call. Update error parsing to check the HTTP status and the wrapper of each call.",
+        "public_oq": "404 from the Object Query call with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}; the v1 order read answers an unknown order number with a v1 error body",
+        "situation": "not_found",
+        "v2": "404 type=not_found, code=resource_not_found, parameter=id when the order key does not match any order"
+      },
+      {
+        "migration_note": "An expand value the public API does not know returns 400; map v2 relation names to public expand values as in the request mapping before calling.",
+        "public_oq": "400 with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}} for an invalid expand[], fields[] or filter[] value",
+        "situation": "invalid_filter_or_enum",
+        "v2": "400 type=bad_request when a field or expand value is invalid; filter[] is accepted but not applied on this operation"
+      },
+      {
+        "migration_note": "Do not send paging parameters on the get-by-key call: v2 ignored them and the public maximum page size is 50, not 99.",
+        "public_oq": "400 with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}} when pageSize is outside the documented range of 1-50",
+        "situation": "invalid_page_size_or_cursor",
+        "v2": "400, type bad_request, errors[0].parameter page_size when page_size is outside 1-99; the single-order read does not apply page_size or cursor"
+      },
+      {
+        "migration_note": "Expect a 404 when the value matches neither an order id nor an order number. Check in a sandbox how the public operation treats an order number given as the key.",
+        "public_oq": "not documented",
+        "situation": "malformed_identifier",
+        "v2": "A value that is not 32 hexadecimal characters is treated as an order number and looked up by number; no 400 is returned for a malformed identifier"
+      },
+      {
+        "migration_note": "Update error detection to check the HTTP status code on both calls. A missing token returns 400, an invalid token 401, and a token without permission 403.",
+        "public_oq": "400 {\"message\":\"No bearer token\"} when the Authorization header is absent; 401 {\"message\":\"Authentication error\"} when the token is invalid; 403 when the token lacks permission, with {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}",
+        "situation": "authorization_failure",
+        "v2": "401 type=unauthorized when the Object Query upstream rejects the request; the v2 error handler does not produce 403 for this path"
+      },
+      {
+        "migration_note": "v2 retryable is always false; do not use it as a retry signal. Retry on 429 and 5xx based on the HTTP status of each call. Repeating a GET is safe, and a failed second call can be repeated without repeating the first.",
+        "public_oq": "not documented; a 429 response is not documented either",
+        "situation": "server_error_retry",
+        "v2": "500, type internal_server_error, retryable false; upstream Object Query failures are translated by the error handler"
+      }
+    ],
+    "route": {
+      "body": "Object Query calls wrap 4xx and 5xx errors as {\"error\":{\"code\":<number>,\"message\":\"<string>\"}}. A missing bearer token answers 400 {\"message\":\"No bearer token\"}. An invalid token answers 401 {\"message\":\"Authentication error\"}. The v1 order read answers with the v1 body, {\"success\":false,\"reasons\":[{\"code\":<number>,\"message\":\"<string>\"}]}. Status codes and shapes other than those in the API reference are observed on other Object Query calls and not yet checked for orders.",
+      "retry_signal": "not documented"
+    },
+    "v2": {
+      "body": "{ type, retryable, errors: [ { code, message, parameter } ] } with HTTP status derived from the error type",
+      "retry_signal": "retryable flag in the response body; always false for Object Query errors"
+    }
+  },
+  "id": "orders.get",
+  "request": [
+    {
+      "disposition": "confirmed",
+      "target": {
+        "in": "path",
+        "param": "key",
+        "step": "s1",
+        "transform": "Pass the order_id value as the key path parameter. The second call takes the order number returned by the first call, so no separate lookup of the number is needed"
+      },
+      "v2": "order_id (path)"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "paging_not_controllable",
+        "note": "The public API does not let you control paging for this part of the response. When orderactions, rateplans, orderlineitems or other array expansions are requested, the public API returns only the first page of the related records, with no per-parent page size or cursor control. The order call also has no expand for the account, the invoice owner account or the invoice items of the subscription of an order action (observed on a test tenant). For per-parent paging, read the related records with their own list operations (GET /object-query/order-actions, /object-query/order-line-items or /object-query/rate-plans) filtered by order id or subscription id. For the subscription account and invoice owner account, read the account by the subscription's accountId or invoiceOwnerId. For the invoice items of the subscription, read GET /object-query/invoice-items filtered by subscriptionid. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-4."
+      },
+      "target": {
+        "in": "query",
+        "param": "expand[]",
+        "step": "s1",
+        "transform": "Translate v2 relation names to public expand[] values (case-insensitive): account to account; order_actions to orderactions; subscriptions to orderactions.subscription; subscriptions.subscription_plans to orderactions.subscription.rateplans; subscriptions.subscription_plans.subscription_items to orderactions.subscription.rateplans.rateplancharges; line_items to orderlineitems (also available: orderlineitems.invoiceitems). subscriptions.account, subscriptions.invoice_owner_account and subscriptions.invoice_items have no expand on the order call (orderactions.subscription.account, .invoiceowner and .invoiceitems are not offered): read the account with GET /object-query/accounts/{key} passing the accountId of the subscription as the key, the invoice owner account the same way, passing invoiceOwnerId as the key, and the invoice items with GET /object-query/invoice-items filtered by subscriptionid. v2 always expands subscriptions, plans, items, order actions and line items; the public call returns them only when requested, so send the full set whenever the v2 shape is needed"
+      },
+      "v2": "expand[]"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. v2 narrows the upstream data fetch to only the requested fields before sending the query; the public fields[] parameter narrows only the response output, not the upstream fetch. Supply fields[] with public field names to project the response. Accept that the public parameter controls only the response output, not the data retrieval. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-7."
+      },
+      "target": {
+        "in": "query",
+        "param": "fields[]",
+        "step": "s1",
+        "transform": "Translate requested v2 field names to public Object Query field names as described in the filter and sort translation reference. Use fields[] for the order itself and the related-object form of fields[] for expanded records. Output field order is not preserved"
+      },
+      "v2": "<object>.fields[] (order.fields[], subscriptions.fields[], line_items.fields[], ...)"
+    }
+  ],
+  "response": [
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "id",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderNumber",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "order_number",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "order_date",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "status",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Map Pending to pending, Completed to complete, Draft to draft, Cancelled to canceled (spelling change), Scheduled to scheduled, Executing to executing, Failed to failed. Read the status field, not the separate state field, which has a different set of values"
+      },
+      "v2": "state",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "category",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Map NewSales to sale and Return to return; leave the field out when the order has no category"
+      },
+      "v2": "category",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "description",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "description",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "createdById",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "created_by_id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "createdDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "created_time",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "updatedById",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "updated_by_id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "updatedDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "updated_time",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "accountId",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "account_id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "account",
+        "public_type": "object",
+        "step": "s1",
+        "transform": "Adapt the expanded related object into the mapped v2 shape; request expand[]=account to populate this field"
+      },
+      "v2": "account",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "scheduledDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "scheduled_date",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "scheduledDatePolicy",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "scheduled_date_policy",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The public reference for orders does not declare a custom field array or list of custom field names. Custom fields are expected to come back as extra properties whose names end in __c, and how they are typed is not documented. Request the custom fields you need with fields[] and read each property ending in __c from the order record. Convert numbers and booleans in your own code if you relied on v2 typing. No vetted GraphQL example is available."
+      },
+      "target": {
+        "source": {
+          "kind": "response_body"
+        },
+        "step": "s1",
+        "transform": "Take the record from the operation's successful JSON response and build the `custom_fields` object from every property whose name ends in `__c`. Leave `custom_fields` out of the result when there are none. Include `custom_fields` only when it was requested."
+      },
+      "v2": "custom_fields",
+      "v2_type": "object"
+    },
+    {
+      "computed_from": [],
+      "disposition": "not_on_route",
+      "pointer": null,
+      "v2": "custom_objects"
+    },
+    {
+      "computed_from": [],
+      "disposition": "not_on_route",
+      "pointer": null,
+      "v2": "ar_transactions"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The public API returns the order line items as an array on the order with no page size or cursor control, so only the first page comes back and there is no separate continuation. v2 returned {data} with its own continuation. Line item amounts are numbers on the public side. For an order with many line items, read them with GET /object-query/order-line-items and a filter on the order id. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "Line item fields are renamed: Amount to total, AmountWithoutTax to subtotal, AmountPerUnit to unit_amount, ItemName to name, ItemNumber to item_number, ItemType to type, ItemState to state, ItemCategory to category, ListPrice to list_price, ListPricePerUnit to list_unit_price, UOM to unit_of_measure, BillTargetDate to target_date, TransactionStartDate and TransactionEndDate to start_date and end_date, ProductRatePlanChargeId to price_id, Discount to discount_total. Several fields are enums mapped to lower case words, and tax_inclusive is true when TaxMode is TaxInclusive.",
+      "target": {
+        "field": "orderLineItems",
+        "public_type": "array",
+        "step": "s1",
+        "transform": "Adapt related rows and wrap as {data}; each row is renamed as listed in the mapping hint; request expand[]=orderlineitems to populate this field"
+      },
+      "v2": "line_items",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The public order has no subscriptions array. Each order action carries its own subscription, so the same subscription appears once per action. Draft and scheduled orders have no subscription data in Object Query, so for them the subscriptions array cannot be filled from this call. Group the actions by subscription number in your code. For draft and scheduled orders read the order actions through GET /v1/orders/{orderNumber}. The public reference does not confirm that every action there carries a subscription number for these orders (a draft create may not), so test this against a draft order before relying on it. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "Each subscription holds the fields listed for the subscriptions.get operation, apart from its plans. The plans of a subscription come from orderActions[].subscription.ratePlans and are described under the create-subscription action.",
+      "target": {
+        "field": "orderActions[].subscription",
+        "public_type": "object",
+        "step": "s1",
+        "transform": "Group the expanded order actions by the name of their subscription, which is the subscription number. Each group yields one subscription object adapted as in subscriptions.get, without rate plans; request expand[]=orderactions and expand[]=orderactions.subscription to populate it"
+      },
+      "v2": "subscriptions",
+      "v2_type": "array"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "paging_not_controllable",
+        "note": "The public API does not let you control paging for this part of the response. The public API returns the expanded order actions as one array with no page size or cursor control, so only the first page comes back. v2 read up to 300 actions at a time and sorted them by sequence within each subscription. For an order with many actions, read them with GET /object-query/order-actions and a filter on the order id (filtering by subscription is not supported). No vetted GraphQL example is available."
+      },
+      "target": {
+        "field": "orderActions",
+        "public_type": "array",
+        "step": "s1",
+        "transform": "Adapt related rows and wrap as a list; sort by sequence; place each action under the subscription it belongs to by subscription number"
+      },
+      "v2": "subscriptions[].actions",
+      "v2_type": "array"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].id",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "rename"
+      },
+      "v2": "subscriptions[].actions[].action_id",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].type",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Map AddProduct to add_subscription_plan, UpdateProduct to update_subscription_plan, ChangePlan to replace_subscription_plan, CreateSubscription to create_subscription, TermsAndConditions to terms, RemoveProduct to remove_subscription_plan, RenewSubscription to renew, CancelSubscription to cancel, OwnerTransfer to owner_transfer, Suspend to pause, Resume to resume"
+      },
+      "v2": "subscriptions[].actions[].type",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].sequence",
+        "public_type": "integer",
+        "step": "s1",
+        "transform": "none"
+      },
+      "v2": "subscriptions[].actions[].sequence",
+      "v2_type": "integer"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].contractEffectiveDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in start_on.contract_effective; build start_on only when at least one of its three dates is present"
+      },
+      "v2": "subscriptions[].actions[].start_on.contract_effective",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].serviceActivationDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in start_on.service_activation; build start_on only when at least one of its three dates is present"
+      },
+      "v2": "subscriptions[].actions[].start_on.service_activation",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].customerAcceptanceDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in start_on.customer_acceptance; build start_on only when at least one of its three dates is present"
+      },
+      "v2": "subscriptions[].actions[].start_on.customer_acceptance",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "paging_not_controllable",
+        "note": "The public API does not let you control paging for this part of the response. The public API returns the rate plans and their charges as arrays with no page size or cursor control, so only the first page of each comes back. v2 returned each as {data} with its own continuation. To read the plans of a subscription without paging limits, use GET /object-query/rate-plans with a filter on the subscription id. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "The public subscription lists every rate plan of that subscription version, not only the plans created by this action. Match them to the action with the order id on the rate plan if you need only the plans added by this order.",
+      "target": {
+        "field": "orderActions[].subscription.ratePlans",
+        "public_type": "array",
+        "step": "s1",
+        "transform": "Only for create_subscription actions: adapt each rate plan into a subscription plan and wrap as {data}; the charges of each plan come from ratePlans[].ratePlanCharges and become subscription_items; request expand[]=orderactions.subscription.rateplans and expand[]=orderactions.subscription.rateplans.rateplancharges"
+      },
+      "v2": "subscriptions[].actions[].subscription_plans",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The v1 order read returns what was requested on the add action: the catalog plan id, the unique token, custom fields and charge overrides. It does not return the id of the subscription plan that was created, and the charges are the requested overrides, not the resulting subscription charges that v2 returned as subscription_items. Take plan_id and unique_token from the v1 order read. To get the created subscription plan and its charges, read the rate plans of the subscription with GET /object-query/rate-plans filtered by subscription id. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "Needs the second call to GET /v1/orders/{orderNumber}; the Object Query order actions carry no per-plan detail.",
+      "target": {
+        "field": "order.subscriptions[].orderActions[].addProduct",
+        "public_type": "object",
+        "step": "s2",
+        "transform": "Read orderActions of the matching subscription in the GET /v1/orders/{orderNumber} response: the subscription whose subscriptionNumber equals the one on the action. Take plan_id from addProduct.productRatePlanId, unique_token from addProduct.uniqueToken and custom_fields from addProduct.customFields"
+      },
+      "v2": "subscriptions[].actions[].add_subscription_plan",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The v1 order read returns the identifiers that were used to request the removal. ratePlanId is returned only when the removal was requested by rate plan id; if it was requested by plan number or token, subscription_plan_id may be empty. Use ratePlanId when it is present. Otherwise look the rate plan up with GET /object-query/rate-plans, filtered by subscription id, using the plan number or unique token. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "Needs the second call to GET /v1/orders/{orderNumber}.",
+      "target": {
+        "field": "order.subscriptions[].orderActions[].removeProduct",
+        "public_type": "object",
+        "step": "s2",
+        "transform": "Read orderActions of the matching subscription in the GET /v1/orders/{orderNumber} response: the subscription whose subscriptionNumber equals the one on the action. Take plan_id from removeProduct.productRatePlanId, subscription_plan_id from removeProduct.ratePlanId and unique_token from removeProduct.uniqueToken"
+      },
+      "v2": "subscriptions[].actions[].remove_subscription_plan",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The v1 order read returns what was requested on the update action, including charge updates. It does not return the resulting subscription charges that v2 returned as subscription_items. ratePlanId is returned only when the update named the plan by id. Read the resulting rate plans and charges with GET /object-query/rate-plans (and rate-plan-charges) filtered by subscription id. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "Needs the second call to GET /v1/orders/{orderNumber}.",
+      "target": {
+        "field": "order.subscriptions[].orderActions[].updateProduct",
+        "public_type": "object",
+        "step": "s2",
+        "transform": "Read orderActions of the matching subscription in the GET /v1/orders/{orderNumber} response: the subscription whose subscriptionNumber equals the one on the action. Take plan_id from updateProduct.productRatePlanId, subscription_plan_id from updateProduct.ratePlanId, unique_token from updateProduct.uniqueToken and custom_fields from updateProduct.customFields"
+      },
+      "v2": "subscriptions[].actions[].update_subscription_plan",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "limitation",
+      "limitation": {
+        "kind": "differs_from_v2",
+        "note": "The public API behaves differently from v2 here. The v1 order read returns the requested replacement: the plan being replaced, the new catalog plan and its overrides. It does not return the id of the new subscription plan or its resulting charges. For the new subscription plan and its charges, read the subscription rate plans with GET /object-query/rate-plans filtered by subscription id. No vetted GraphQL example is available."
+      },
+      "mapping_hint": "Needs the second call to GET /v1/orders/{orderNumber}.",
+      "target": {
+        "field": "order.subscriptions[].orderActions[].changePlan",
+        "public_type": "object",
+        "step": "s2",
+        "transform": "Read orderActions of the matching subscription in the GET /v1/orders/{orderNumber} response: the subscription whose subscriptionNumber equals the one on the action. Take previous_plan_id from changePlan.productRatePlanId, previous_subscription_plan_id from changePlan.ratePlanId, replacement_type from changePlan.subType (Upgrade, Downgrade, Crossgrade, PlanChanged to upgrade, downgrade, crossgrade, other), replace_at from changePlan.effectivePolicy (EffectiveImmediately, EffectiveEndOfBillingPeriod, SpecificDate to now, end_of_billing_period, specific_date) and the new plan from changePlan.newProductRatePlan"
+      },
+      "v2": "subscriptions[].actions[].replace_subscription_plan",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "confirmed",
+      "mapping_hint": "The fallback to the subscription's own term values needs expand[]=orderactions.subscription.",
+      "target": {
+        "field": "orderActions[].autoRenew",
+        "public_type": "boolean",
+        "step": "s1",
+        "transform": "Build terms from the action: auto_renew is the action's autoRenew when present, otherwise the subscription's; current_term is built from currentTerm, currentTermPeriodType and termStartDate and renewal_term from renewalTerm, renewalTermPeriodType and renewSetting, each falling back to the subscription value; Day/Week/Month/Year to day/week/month/year; type is termed only when both count and period are present, otherwise evergreen. Set only on terms and renew actions"
+      },
+      "v2": "subscriptions[].actions[].terms",
+      "v2_type": "object"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].cancellationEffectiveDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in cancel.cancel_date; only on cancel actions"
+      },
+      "v2": "subscriptions[].actions[].cancel.cancel_date",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].cancellationPolicy",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in cancel.cancel_at; map EndOfLastInvoicePeriod to invoice_period_end and EndOfCurrentTerm to subscription_term_end; only on cancel actions"
+      },
+      "v2": "subscriptions[].actions[].cancel.cancel_at",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].suspendDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in pause.pause_date; only on pause actions"
+      },
+      "v2": "subscriptions[].actions[].pause.pause_date",
+      "v2_type": "string"
+    },
+    {
+      "disposition": "confirmed",
+      "target": {
+        "field": "orderActions[].resumeDate",
+        "public_type": "string",
+        "step": "s1",
+        "transform": "Place in resume.resume_date; only on resume actions"
+      },
+      "v2": "subscriptions[].actions[].resume.resume_date",
+      "v2_type": "string"
+    },
+    {
+      "computed_from": [
+        "id",
+        "order_number",
+        "order_date",
+        "state",
+        "category",
+        "description",
+        "created_by_id",
+        "created_time",
+        "updated_by_id",
+        "updated_time",
+        "account_id",
+        "account",
+        "scheduled_date",
+        "scheduled_date_policy",
+        "custom_fields",
+        "line_items",
+        "subscriptions",
+        "subscriptions[].actions",
+        "subscriptions[].actions[].action_id",
+        "subscriptions[].actions[].type",
+        "subscriptions[].actions[].sequence",
+        "subscriptions[].actions[].start_on.contract_effective",
+        "subscriptions[].actions[].start_on.service_activation",
+        "subscriptions[].actions[].start_on.customer_acceptance",
+        "subscriptions[].actions[].subscription_plans",
+        "subscriptions[].actions[].add_subscription_plan",
+        "subscriptions[].actions[].remove_subscription_plan",
+        "subscriptions[].actions[].update_subscription_plan",
+        "subscriptions[].actions[].replace_subscription_plan",
+        "subscriptions[].actions[].terms",
+        "subscriptions[].actions[].cancel.cancel_date",
+        "subscriptions[].actions[].cancel.cancel_at",
+        "subscriptions[].actions[].pause.pause_date",
+        "subscriptions[].actions[].resume.resume_date"
+      ],
+      "disposition": "not_on_route",
+      "pointer": null,
+      "v2": "(whole body)"
+    }
+  ],
+  "steps": [
+    {
+      "method": "GET",
+      "operation": "queryOrdersByKey",
+      "path": "/object-query/orders/{key}",
+      "step": "s1"
+    },
+    {
+      "api": "v1_rest",
+      "inputs": [
+        {
+          "from_field": "orderNumber",
+          "from_step": "s1",
+          "param": "orderNumber"
+        }
+      ],
+      "method": "GET",
+      "operation": "GetOrder",
+      "path": "/v1/orders/{orderNumber}",
+      "step": "s2"
+    }
+  ],
+  "unsupported": [
+    {
+      "kind": "handled_implicitly",
+      "note": "The public API handles this without an extra parameter. v2 declared filter[] for this operation but never applied it: the order is selected only by the key in the path. The public get-by-key operation lists filter[] but it is not needed to reproduce v2. Do not send filter[] on the get-by-key call. To filter orders, use the list operation with filter[]. No vetted GraphQL example is available.",
+      "v2": "filter[] (declared in v2 swagger for this route)"
+    },
+    {
+      "kind": "handled_implicitly",
+      "note": "The public API handles this without an extra parameter. v2 declared page_size for this operation but never applied it: expanded line items and order actions were always read in fixed page sizes. The public pageSize parameter has a lower maximum than v2 and its effect on expanded records is not documented. Do not send pageSize on the get-by-key call. Read large related collections with their own list operations. Object Query GraphQL (public, undocumented; evidence is source-observed) can provide parity; see the shared GraphQL parity reference entry GP-4.",
+      "v2": "page_size (declared in v2 swagger for this route)"
+    },
+    {
+      "kind": "differs_from_v2",
+      "note": "The public API behaves differently from v2 here. v2 expanded subscriptions, subscription plans, subscription items, order actions and line items on every call. The public get-by-key operation expands nothing unless asked. Send expand[]=orderactions, expand[]=orderactions.subscription, expand[]=orderactions.subscription.rateplans, expand[]=orderactions.subscription.rateplans.rateplancharges and expand[]=orderlineitems on every call where the v2 response shape is needed, plus expand[]=account when account is requested. expand[]=orderlineitems.invoiceitems is also offered but is not needed for the v2 shape. No vetted GraphQL example is available.",
+      "v2": "(implicit) default expansions"
+    },
+    {
+      "kind": "header_not_supported",
+      "note": "The public APIs do not accept this header. The v2 API accepted the x-custom-auth and zuora-cache-enabled request headers; neither has a public equivalent. The public APIs have no zuora-cache-enabled header; results are always read live. The public APIs authenticate with a bearer token in the Authorization header and optionally accept zuora-entity-ids to scope the request to an entity and zuora-track-id for request tracing. Send the OAuth bearer token in the Authorization header on both calls. Pass zuora-entity-ids to scope the request to a specific entity, or zuora-track-id for request tracing. Do not send zuora-cache-enabled; the public APIs have no such header and always return current results. No vetted GraphQL example is available.",
+      "v2": "headers"
+    }
+  ]
+}

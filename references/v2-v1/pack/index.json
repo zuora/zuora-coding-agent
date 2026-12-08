@@ -1,20 +1,9 @@
 {
   "cards": [
     {
-      "files": {
-        "public_oq": "accounts.get.public_oq.json",
-        "v1_rest": "accounts.get.v1_rest.json"
-      },
+      "file": "accounts.get.json",
       "id": "accounts.get",
-      "map_digest": "sha256:a16216aeccb3786286ea14319468a580053a993719c7e46833afc85d34b0a298",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "Object Query provides typed objects, filter[], sort[], expand[], fields[], and cursor paging that align closely with v2 semantics; use v1_rest only if you are already on the v1 platform."
-      },
-      "routes": [
-        "public_oq",
-        "v1_rest"
-      ],
+      "map_digest": "sha256:76ed0cbd87ed66656c0a730086cc576dd7aafc4a8cad80efdee907b69e17df71",
       "v2": {
         "method": "GET",
         "operation_id": "getAccount",
@@ -22,18 +11,9 @@
       }
     },
     {
-      "files": {
-        "public_oq": "accounts.list.public_oq.json"
-      },
+      "file": "accounts.list.json",
       "id": "accounts.list",
       "map_digest": "sha256:e65791b1c68c8b4aa6a75fa572d83c1319cc855dc16c65dcf4c63070dce0d236",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "Object Query is the only declared route for accounts.list and provides typed objects, filter[], sort[], expand[], fields[], and cursor paging that align closely with v2 semantics."
-      },
-      "routes": [
-        "public_oq"
-      ],
       "v2": {
         "method": "GET",
         "operation_id": "getAccounts",
@@ -41,20 +21,9 @@
       }
     },
     {
-      "files": {
-        "public_oq": "billing_documents.list.public_oq.json",
-        "v1_rest": "billing_documents.list.v1_rest.json"
-      },
+      "file": "billing_documents.list.json",
       "id": "billing_documents.list",
-      "map_digest": "sha256:fe7e8e7bfa4101cfaf96253b28444d314c7f5da7130eac50db9e5553ea573df1",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "Object Query supports v2 filter, sort, cursor paging, expand and fields; three calls (invoices, credit memos, debit memos) each with its own cursor; items expands as invoiceitems/creditmemoitems/debitmemoitems; merge results in code. v1 REST is one call but lacks filter, sort, expand and cursor."
-      },
-      "routes": [
-        "public_oq",
-        "v1_rest"
-      ],
+      "map_digest": "sha256:c5ffe0bf8327962feafc1a1e6e4c04b3c0e77cab6e0beb7cc8d4dc8a4a8157d1",
       "v2": {
         "method": "GET",
         "operation_id": "getBillingDocuments",
@@ -62,18 +31,9 @@
       }
     },
     {
-      "files": {
-        "public_oq": "invoice_items.list.public_oq.json"
-      },
+      "file": "invoice_items.list.json",
       "id": "invoice_items.list",
       "map_digest": "sha256:7a3b7ca557ce1151c94cc8722dfc8a6f0e2a511bce6efb134909c7d3d24daa05",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "The Object Query REST route is the closest match to v2 semantics: it accepts filter[], sort[], expand[], fields[], and cursor-based paging with the same parameter shapes."
-      },
-      "routes": [
-        "public_oq"
-      ],
       "v2": {
         "method": "GET",
         "operation_id": "getInvoiceItems",
@@ -81,20 +41,9 @@
       }
     },
     {
-      "files": {
-        "public_oq": "invoices.get.public_oq.json",
-        "v1_rest": "invoices.get.v1_rest.json"
-      },
+      "file": "invoices.get.json",
       "id": "invoices.get",
-      "map_digest": "sha256:50ca384ffdb7b4a2617aa9e8140ed4faae3b25c1f2b97c8783c1f36a2cd33843",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "The Object Query REST route is the closest match to v2 semantics: it accepts expand[], fields[], and returns a typed object response with the same field shapes."
-      },
-      "routes": [
-        "public_oq",
-        "v1_rest"
-      ],
+      "map_digest": "sha256:22c33b8e1cf6d0c2dba52fd2ce1947cbb57342c8b53124167a09341eb1a88cc7",
       "v2": {
         "method": "GET",
         "operation_id": "getInvoice",
@@ -102,20 +51,9 @@
       }
     },
     {
-      "files": {
-        "public_oq": "invoices.list.public_oq.json",
-        "v1_rest": "invoices.list.v1_rest.json"
-      },
+      "file": "invoices.list.json",
       "id": "invoices.list",
-      "map_digest": "sha256:b3f183f6ed859a3964ed1dff87fd2134d9d0dde12b328b2d35b2813e4b7d9aaf",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "The Object Query REST route is the closest match to v2 semantics: it accepts filter[], sort[], expand[], fields[], and cursor-based paging with the same parameter shapes."
-      },
-      "routes": [
-        "public_oq",
-        "v1_rest"
-      ],
+      "map_digest": "sha256:b4ed3db81d7ab40fcf429674bf214f1b0c8addbbf018633891fe647f4dbe1f86",
       "v2": {
         "method": "GET",
         "operation_id": "getInvoices",
@@ -123,20 +61,19 @@
       }
     },
     {
-      "files": {
-        "public_oq": "subscriptions.get.public_oq.json",
-        "v1_rest": "subscriptions.get.v1_rest.json"
-      },
+      "file": "orders.get.json",
+      "id": "orders.get",
+      "map_digest": "sha256:2fa51ac7f0552b200dc87ea054f8801c225dbe23a3afe69d17b96909919ec66e",
+      "v2": {
+        "method": "GET",
+        "operation_id": "getOrder",
+        "path": "/orders/{order_id}"
+      }
+    },
+    {
+      "file": "subscriptions.get.json",
       "id": "subscriptions.get",
-      "map_digest": "sha256:b4aeb4e66a25fc7d3a7727794f013c4aea6f6de1f3938164321007c997c98180",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "The Object Query route is the closest match to v2 semantics: typed objects, filter[], sort[], expand[], fields[], and cursor paging."
-      },
-      "routes": [
-        "public_oq",
-        "v1_rest"
-      ],
+      "map_digest": "sha256:68a21d4aee277ebcd7ecf4c142dc6515a19815ed012431c8ebd76a377b3961ee",
       "v2": {
         "method": "GET",
         "operation_id": "getSubscriptionByKey",
@@ -144,18 +81,9 @@
       }
     },
     {
-      "files": {
-        "public_oq": "subscriptions.list.public_oq.json"
-      },
+      "file": "subscriptions.list.json",
       "id": "subscriptions.list",
-      "map_digest": "sha256:24df7401dc296953337b1fc1229b03ee61501565f4ad71ac46785538affa9fc2",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "The Object Query route is the closest match to v2 semantics: typed objects, filter[], sort[], expand[], fields[], and cursor paging."
-      },
-      "routes": [
-        "public_oq"
-      ],
+      "map_digest": "sha256:ffe83d216d33117bd9393180d7413b9527b029fc03693c2a45bd1374e2d5a5a7",
       "v2": {
         "method": "GET",
         "operation_id": "getSubscriptions",
@@ -163,18 +91,19 @@
       }
     },
     {
-      "files": {
-        "public_oq": "subscriptions.versions.public_oq.json"
-      },
+      "file": "subscriptions.patch.json",
+      "id": "subscriptions.patch",
+      "map_digest": "sha256:99dc97435ebdce14735cd530dee77fa280d4ea6d74b5a521a1e887334d6ca6cc",
+      "v2": {
+        "method": "PATCH",
+        "operation_id": "patchSubscription",
+        "path": "/subscriptions/{subscription_id}"
+      }
+    },
+    {
+      "file": "subscriptions.versions.json",
       "id": "subscriptions.versions",
-      "map_digest": "sha256:1a6a7fe560de14d630880c50aa26315fa79b99c6b3a4ebad1743aed2f03d7093",
-      "recommended_route": {
-        "api": "public_oq",
-        "rationale": "The Object Query route is the closest match to v2 semantics: typed objects, filter[], sort[], expand[], fields[], and cursor paging."
-      },
-      "routes": [
-        "public_oq"
-      ],
+      "map_digest": "sha256:ec1f5d652e10795b21d68bb3c2bfbc85ce9de347927e4f3df12e0e87479b188a",
       "v2": {
         "method": "GET",
         "operation_id": "getSubscriptionByVersion",
@@ -183,6 +112,41 @@
     }
   ],
   "changelog": [
+    {
+      "date": "2026-11-24",
+      "description": "subscriptions.patch: the custom-fields update reports its errors with HTTP 200 and success false, updates in place and clears a field on null (all observed on a test tenant); the card now says to check the success flag and reasons.",
+      "version": "2026.12"
+    },
+    {
+      "date": "2026-11-24",
+      "description": "subscriptions.versions: the migrated call sends sort[]=version.desc when the v2 call sends no sort (v2 returns the newest version first; the public call has no documented order without a sort).",
+      "version": "2026.12"
+    },
+    {
+      "date": "2026-11-24",
+      "description": "New card subscriptions.patch (PATCH /subscriptions/{subscription_id}): the first write card, with variants chosen by the request body. Covered: a body with only custom_fields (read the subscription number, then PUT /v1/subscriptions/{number}/customFields, in place, no new version). Not covered yet: the order variants (plan changes, terms and accounts, renew, pause, cancel, resume). Eleven cards in the pack.",
+      "version": "2026.12"
+    },
+    {
+      "date": "2026-11-23",
+      "description": "orders.get: the order call has no expand for the account, invoice owner account or invoice items of a subscription (read them by id); orderlineitems is confirmed.",
+      "version": "2026.12"
+    },
+    {
+      "date": "2026-11-23",
+      "description": "subscriptions.get and subscriptions.list read subscription plans from rate-plans and product rate plans from product-rate-plans like subscriptions.versions; the product of a plan comes from expand product on the product rate plan call; one expand[] per value is the rule.",
+      "version": "2026.12"
+    },
+    {
+      "date": "2026-11-20",
+      "description": "New card orders.get (GET /orders/{order_id}): the first mixed-API card, an Object Query read followed by a v1 order read (ten cards in the pack). subscriptions.versions now reads subscription plans from rate-plans and their product rate plans from product-rate-plans (batched, de-duplicated) instead of the nested expand, which had no paging control.",
+      "version": "2026.12"
+    },
+    {
+      "date": "2026-11-19",
+      "description": "One card file per v2 operation (steps list, inputs[] replace linked_by, no route key); multi-step parity runner.",
+      "version": "2026.11"
+    },
     {
       "date": "2026-11-02",
       "description": "Text fixes found by the migration eval: page-size literals outside 1-99 are clamped and reported; the paid rule is written in public Status terms for invoices and billing documents; the sold-to contact lookup response shape is stated.",
@@ -194,7 +158,7 @@
       "version": "2026.10"
     }
   ],
-  "generator": "1.0",
-  "pack_version": "2026.11",
+  "generator": "1.1",
+  "pack_version": "2026.12",
   "spec_version": "2025-08-12"
 }

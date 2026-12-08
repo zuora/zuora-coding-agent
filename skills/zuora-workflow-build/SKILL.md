@@ -19,12 +19,12 @@ Format and semantics are non-negotiable. Defense is layered:
 
 1. **Build** with the vendored engine — the **only** legal producer of import JSON:
  ```bash
- ${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine build -i <plan>.plan.json -o output/<name>.workflow.json
+ ${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh build -i <plan>.plan.json -o output/<name>.workflow.json
  ```
  Input must be a validated flat `WorkflowPlan` (from `/zuora-workflow-design`). Never hand-write `workflow_definition` / `workflow` / `tasks` / `linkages`.
  Build validates Export/Query/Create/Update `parameters.fields` against `/describe` metadata (live when `ZUORA_*` env vars are set, else cached JSON). Same triage as developer-agent: relocate, block on ambiguity, or remove invalid fields. Inspect fields with:
  ```bash
- ${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine lookup-schema Invoice --context export
+ ${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh lookup-schema Invoice --context export
  ```
  Example: `Invoice.AccountId` is SOAP-only — use a separate `Account` key in multi-object Export and reference `Data.Account.Id`, not `Data.Invoice.AccountId`.
  Callout tasks may carry `body_brief` + `body_vars` at plan time; build expands them into `raw_body` deterministically (set `raw_body` directly when you need exact payload shape).

@@ -22,21 +22,21 @@ Produce **plan artifacts**, not import JSON. The vendored workflow engine is the
 1. Write `${CLAUDE_PLUGIN_ROOT}/output/<name>.intent.json` (WorkflowIntent shape: `name`, `description`, `call_type`, `trigger`, `data_objects`, `missing_info_signals`).
 2. Validate intent (auto-wires `event_parameters`):
  ```bash
- ${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine validate-plan --stage intent -i output/<name>.intent.json
+ ${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh validate-plan --stage intent -i output/<name>.intent.json
  ```
  If `ok` is false, fix blockers and re-run until `ok: true`. Apply corrections from the report to the intent file.
 3. Write `${CLAUDE_PLUGIN_ROOT}/output/<name>.plan.json` (flat plan: `name`, `description`, `call_type`, `trigger`, `tasks[]`, `linkages[]` — **not** wire/export shape).
 4. Validate plan:
  ```bash
- ${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine validate-plan --stage plan -i output/<name>.plan.json
+ ${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh validate-plan --stage plan -i output/<name>.plan.json
  ```
 5. Hand off to `zuora-workflow-build` with the validated `.plan.json` path.
 
 Reference lookups during design:
 ```bash
-${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine lookup events BillingRunCompletion
-${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine lookup planning_guidance run_event
-${CLAUDE_PLUGIN_ROOT}/bin/workflow-engine lookup task Iterate
+${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh lookup events BillingRunCompletion
+${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh lookup planning_guidance run_event
+${CLAUDE_PLUGIN_ROOT}/scripts/workflow-engine.sh lookup task Iterate
 ```
 
 Never hand-author `event_parameters`, event entry linkages, or final `workflow`/`tasks`/`linkages` import JSON in this skill.
